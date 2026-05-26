@@ -1,0 +1,16 @@
+export default {
+  title: "Сессии",
+  searchPlaceholder: "Поиск по диалогам...",
+  noResults: "Ничего не найдено",
+  noResultsHint: "Попробуйте другие поисковые слова",
+  empty: "Сессий пока нет",
+  newConversation: "Новый диалог",
+  newChat: "Новый чат",
+  today: "Сегодня",
+  yesterday: "Вчера",
+  thisWeek: "На этой неделе",
+  earlier: "Ранее",
+  emptyHint: "Начните общение, чтобы создать первую сессию",
+  messages: "сообщ.",
+  messageSingular: "сообщ.",
+} as const;

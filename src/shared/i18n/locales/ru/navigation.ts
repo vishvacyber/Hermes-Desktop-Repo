@@ -1,0 +1,16 @@
+export default {
+  chat: "Чат",
+  sessions: "Сессии",
+  agents: "Профили",
+  office: "Office",
+  models: "Модели",
+  providers: "Провайдеры",
+  skills: "Навыки",
+  soul: "Персона",
+  memory: "Память",
+  tools: "Инструменты",
+  schedules: "Расписания",
+  kanban: "Kanban",
+  gateway: "Gateway",
+  settings: "Настройки",
+} as const;

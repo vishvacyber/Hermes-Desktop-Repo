@@ -1,0 +1,23 @@
+export default {
+  title: "Профили",
+  subtitle:
+    "Каждый профиль — это изолированное рабочее пространство Hermes со своей конфигурацией, памятью и навыками",
+  newAgent: "Новый агент",
+  namePlaceholder: "Имя агента (например, coder)",
+  cloneConfig: "Клонировать конфигурацию и API keys из профиля по умолчанию",
+  createFailed: "Не удалось создать профиль",
+  creating: "Создание...",
+  create: "Создать",
+  active: "Активен",
+  noModel: "Модель не выбрана",
+  skillsCount: "Навыков: {{count}}",
+  gatewayRunning: "Gateway запущен",
+  gatewayOff: "Gateway выключен",
+  chat: "Чат",
+  deleteConfirm: "Удалить?",
+  yes: "Да",
+  no: "Нет",
+  deleteTitle: "Удалить агента",
+  auto: "Авто",
+  local: "Локально",
+} as const;
