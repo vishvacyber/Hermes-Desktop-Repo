@@ -17,8 +17,18 @@ import Models from "../Models/Models";
 import Providers from "../Providers/Providers";
 import Schedules from "../Schedules/Schedules";
 import Kanban from "../Kanban/Kanban";
-import RemoteNotice from "../../components/RemoteNotice";
 import VerifyWarningBanner from "../../components/VerifyWarningBanner";
+import { CapabilitiesProvider } from "../../components/CapabilitiesProvider";
+import MemoryTelemetryView from "../../components/telemetry-views/MemoryTelemetryView";
+import ToolsTelemetryView from "../../components/telemetry-views/ToolsTelemetryView";
+import SchedulesTelemetryView from "../../components/telemetry-views/SchedulesTelemetryView";
+import KanbanTelemetryView from "../../components/telemetry-views/KanbanTelemetryView";
+import GatewayTelemetryView from "../../components/telemetry-views/GatewayTelemetryView";
+import SessionsTelemetryView from "../../components/telemetry-views/SessionsTelemetryView";
+import SkillsTelemetryView from "../../components/telemetry-views/SkillsTelemetryView";
+import ProfilesTelemetryView from "../../components/telemetry-views/ProfilesTelemetryView";
+import ProvidersTelemetryView from "../../components/telemetry-views/ProvidersTelemetryView";
+import PersonaTelemetryView from "../../components/telemetry-views/PersonaTelemetryView";
 import hermeslogo from "../../assets/hermes.png";
 import {
   ChatBubble,
@@ -88,7 +98,26 @@ function Layout({
   const [view, setView] = useState<View>("chat");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
-  const [activeProfile, setActiveProfile] = useState("default");
+  // Plan v11 follow-up: persist the App-selected profile across
+  // restarts. Without this, the picker resets to "default" on every
+  // app boot, which is annoying for any cross-profile workflow
+  // (especially the PR-4 Memory / Persona / Tools write tabs that
+  // gate on `activeProfile === "mira-uitest"`).
+  const [activeProfile, setActiveProfileState] = useState<string>(() => {
+    try {
+      return localStorage.getItem("hermes-active-profile") || "default";
+    } catch {
+      return "default";
+    }
+  });
+  const setActiveProfile = (name: string): void => {
+    setActiveProfileState(name);
+    try {
+      localStorage.setItem("hermes-active-profile", name);
+    } catch {
+      /* ignore quota / disabled storage */
+    }
+  };
   // Tabs lazy-mount on first visit, then stay mounted (display:none toggle).
   // Keeps IPC refetch / DOM rebuild off the tab-switch hot path.
   const [visitedViews, setVisitedViews] = useState<Set<View>>(
@@ -209,207 +238,218 @@ function Layout({
   );
 
   return (
-    <div className="layout">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <img src={hermeslogo} height={30} alt="" />
-        </div>
+    <CapabilitiesProvider probeKey={remoteMode}>
+      <div className="layout">
+        <aside className="sidebar">
+          <div className="sidebar-brand">
+            <img src={hermeslogo} height={30} alt="" />
+          </div>
 
-        <nav className="sidebar-nav">
-          {NAV_ITEMS.map(({ view: v, icon: Icon, labelKey }) => (
-            <button
-              key={v}
-              className={`sidebar-nav-item ${view === v ? "active" : ""}`}
-              onClick={() => goTo(v)}
-            >
-              <Icon size={16} />
-              {t(labelKey)}
-            </button>
-          ))}
-        </nav>
+          <nav className="sidebar-nav">
+            {NAV_ITEMS.map(({ view: v, icon: Icon, labelKey }) => (
+              <button
+                key={v}
+                className={`sidebar-nav-item ${view === v ? "active" : ""}`}
+                onClick={() => goTo(v)}
+              >
+                <Icon size={16} />
+                {t(labelKey)}
+              </button>
+            ))}
+          </nav>
 
-        <div className="sidebar-footer">
-          {updateState && (
-            <button
-              className={`sidebar-update-btn ${
-                updateState === "error" ? "error" : ""
-              }`}
-              onClick={handleUpdate}
-              disabled={updateState === "downloading"}
-              title={updateError ?? undefined}
-            >
-              <Download size={13} />
-              {updateState === "available" && (
-                <span>
-                  {t("common.updateAvailable", { version: updateVersion })}
-                </span>
-              )}
-              {updateState === "downloading" && (
-                <span>
-                  {t("common.downloading", { percent: downloadPercent })}
-                </span>
-              )}
-              {updateState === "ready" && (
-                <span>{t("common.restartToUpdate")}</span>
-              )}
-              {updateState === "error" && (
-                <span>{t("common.updateFailed")}</span>
-              )}
-            </button>
+          <div className="sidebar-footer">
+            {updateState && (
+              <button
+                className={`sidebar-update-btn ${
+                  updateState === "error" ? "error" : ""
+                }`}
+                onClick={handleUpdate}
+                disabled={updateState === "downloading"}
+                title={updateError ?? undefined}
+              >
+                <Download size={13} />
+                {updateState === "available" && (
+                  <span>
+                    {t("common.updateAvailable", { version: updateVersion })}
+                  </span>
+                )}
+                {updateState === "downloading" && (
+                  <span>
+                    {t("common.downloading", { percent: downloadPercent })}
+                  </span>
+                )}
+                {updateState === "ready" && (
+                  <span>{t("common.restartToUpdate")}</span>
+                )}
+                {updateState === "error" && (
+                  <span>{t("common.updateFailed")}</span>
+                )}
+              </button>
+            )}
+            <div className="sidebar-footer-text">
+              {activeProfile === "default"
+                ? t("common.appName")
+                : activeProfile}
+            </div>
+          </div>
+        </aside>
+
+        <main className="content">
+          {verifyWarning && onReinstall && onDismissVerifyWarning && (
+            <VerifyWarningBanner
+              onReinstall={onReinstall}
+              onDismiss={onDismissVerifyWarning}
+            />
           )}
-          <div className="sidebar-footer-text">
-            {activeProfile === "default" ? t("common.appName") : activeProfile}
+          <div style={paneStyle("chat")}>
+            <Chat
+              messages={messages}
+              setMessages={setMessages}
+              sessionId={currentSessionId}
+              profile={activeProfile}
+              onNewChat={handleNewChat}
+            />
           </div>
-        </div>
-      </aside>
 
-      <main className="content">
-        {verifyWarning && onReinstall && onDismissVerifyWarning && (
-          <VerifyWarningBanner
-            onReinstall={onReinstall}
-            onDismiss={onDismissVerifyWarning}
-          />
-        )}
-        <div style={paneStyle("chat")}>
-          <Chat
-            messages={messages}
-            setMessages={setMessages}
-            sessionId={currentSessionId}
-            profile={activeProfile}
-            onNewChat={handleNewChat}
-          />
-        </div>
+          {visitedViews.has("sessions") && (
+            <div style={paneStyle("sessions")}>
+              {remoteMode ? (
+                <SessionsTelemetryView />
+              ) : (
+                <Sessions
+                  onResumeSession={handleResumeSession}
+                  onNewChat={handleNewChat}
+                  currentSessionId={currentSessionId}
+                  visible={view === "sessions"}
+                />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("sessions") && (
-          <div style={paneStyle("sessions")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Sessions" />
-            ) : (
-              <Sessions
-                onResumeSession={handleResumeSession}
-                onNewChat={handleNewChat}
-                currentSessionId={currentSessionId}
-                visible={view === "sessions"}
-              />
-            )}
-          </div>
-        )}
+          {visitedViews.has("agents") && (
+            <div style={paneStyle("agents")}>
+              {remoteMode ? (
+                <ProfilesTelemetryView
+                  activeProfile={activeProfile}
+                  onSelectProfile={handleSelectProfile}
+                />
+              ) : (
+                <Agents
+                  activeProfile={activeProfile}
+                  onSelectProfile={handleSelectProfile}
+                  onChatWith={(name: string) => {
+                    handleSelectProfile(name);
+                    goTo("chat");
+                  }}
+                />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("agents") && (
-          <div style={paneStyle("agents")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Profiles" />
-            ) : (
-              <Agents
-                activeProfile={activeProfile}
-                onSelectProfile={handleSelectProfile}
-                onChatWith={(name: string) => {
-                  handleSelectProfile(name);
-                  goTo("chat");
-                }}
-              />
-            )}
-          </div>
-        )}
+          {visitedViews.has("office") && (
+            <div style={paneStyle("office")}>
+              <Office profile={activeProfile} visible={view === "office"} />
+            </div>
+          )}
 
-        {visitedViews.has("office") && (
-          <div style={paneStyle("office")}>
-            <Office profile={activeProfile} visible={view === "office"} />
-          </div>
-        )}
+          {visitedViews.has("models") && (
+            <div style={paneStyle("models")}>
+              <Models visible={view === "models"} />
+            </div>
+          )}
 
-        {visitedViews.has("models") && (
-          <div style={paneStyle("models")}>
-            <Models visible={view === "models"} />
-          </div>
-        )}
+          {visitedViews.has("providers") && (
+            <div style={paneStyle("providers")}>
+              {remoteMode ? (
+                <ProvidersTelemetryView />
+              ) : (
+                <Providers
+                  profile={activeProfile}
+                  visible={view === "providers"}
+                />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("providers") && (
-          <div style={paneStyle("providers")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Providers" />
-            ) : (
-              <Providers
-                profile={activeProfile}
-                visible={view === "providers"}
-              />
-            )}
-          </div>
-        )}
+          {visitedViews.has("skills") && (
+            <div style={paneStyle("skills")}>
+              {remoteMode ? (
+                <SkillsTelemetryView />
+              ) : (
+                <Skills profile={activeProfile} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("skills") && (
-          <div style={paneStyle("skills")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Skills" />
-            ) : (
-              <Skills profile={activeProfile} />
-            )}
-          </div>
-        )}
+          {visitedViews.has("soul") && (
+            <div style={paneStyle("soul")}>
+              {remoteMode ? (
+                <PersonaTelemetryView profile={activeProfile} />
+              ) : (
+                <Soul profile={activeProfile} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("soul") && (
-          <div style={paneStyle("soul")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Persona" />
-            ) : (
-              <Soul profile={activeProfile} />
-            )}
-          </div>
-        )}
+          {visitedViews.has("memory") && (
+            <div style={paneStyle("memory")}>
+              {remoteMode ? (
+                <MemoryTelemetryView profile={activeProfile} />
+              ) : (
+                <Memory profile={activeProfile} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("memory") && (
-          <div style={paneStyle("memory")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Memory" />
-            ) : (
-              <Memory profile={activeProfile} />
-            )}
-          </div>
-        )}
+          {visitedViews.has("tools") && (
+            <div style={paneStyle("tools")}>
+              {remoteMode ? (
+                <ToolsTelemetryView profile={activeProfile} />
+              ) : (
+                <Tools profile={activeProfile} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("tools") && (
-          <div style={paneStyle("tools")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Tools" />
-            ) : (
-              <Tools profile={activeProfile} />
-            )}
-          </div>
-        )}
+          {visitedViews.has("schedules") && (
+            <div style={paneStyle("schedules")}>
+              {remoteMode ? (
+                <SchedulesTelemetryView />
+              ) : (
+                <Schedules profile={activeProfile} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("schedules") && (
-          <div style={paneStyle("schedules")}>
-            <Schedules profile={activeProfile} />
-          </div>
-        )}
+          {visitedViews.has("kanban") && (
+            <div style={paneStyle("kanban")}>
+              {remoteMode ? (
+                <KanbanTelemetryView />
+              ) : (
+                <Kanban profile={activeProfile} visible={view === "kanban"} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("kanban") && (
-          <div style={paneStyle("kanban")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Kanban" />
-            ) : (
-              <Kanban profile={activeProfile} visible={view === "kanban"} />
-            )}
-          </div>
-        )}
+          {visitedViews.has("gateway") && (
+            <div style={paneStyle("gateway")}>
+              {remoteMode ? (
+                <GatewayTelemetryView />
+              ) : (
+                <Gateway profile={activeProfile} />
+              )}
+            </div>
+          )}
 
-        {visitedViews.has("gateway") && (
-          <div style={paneStyle("gateway")}>
-            {remoteMode ? (
-              <RemoteNotice feature="Gateway" />
-            ) : (
-              <Gateway profile={activeProfile} />
-            )}
-          </div>
-        )}
-
-        {visitedViews.has("settings") && (
-          <div style={paneStyle("settings")}>
-            <Settings profile={activeProfile} />
-          </div>
-        )}
-      </main>
-    </div>
+          {visitedViews.has("settings") && (
+            <div style={paneStyle("settings")}>
+              <Settings profile={activeProfile} />
+            </div>
+          )}
+        </main>
+      </div>
+    </CapabilitiesProvider>
   );
 }
 

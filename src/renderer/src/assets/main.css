@@ -322,6 +322,360 @@ body {
   line-height: 1.5;
 }
 
+/* ── Telemetry summary cards (Memory / Tools / Schedules / Kanban / Gateway in remote mode) ── */
+.telemetry-summary {
+  padding: 24px 28px;
+  overflow-y: auto;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.telemetry-summary-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 16px;
+}
+
+.telemetry-summary-subtitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 20px 0 10px;
+}
+
+.telemetry-summary-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.telemetry-summary-list > div {
+  display: contents;
+}
+
+.telemetry-summary-list dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.telemetry-summary-list dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.telemetry-summary-hint {
+  margin-top: 18px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.telemetry-toolset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.telemetry-toolset-list > li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-faint, rgba(255, 255, 255, 0.05));
+}
+
+.telemetry-toolset-list > li:last-child {
+  border-bottom: none;
+}
+
+.telemetry-toolset-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.telemetry-toolset-label {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.telemetry-toolset-status {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.telemetry-toolset-status.enabled {
+  color: var(--accent, #4ea1ff);
+}
+
+.telemetry-toolset-status.disabled {
+  color: var(--text-muted);
+}
+
+.telemetry-toolset-source {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.telemetry-toolset-desc,
+.telemetry-toolset-mcp {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.telemetry-schedules-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.telemetry-schedules-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--text-muted);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-bright, rgba(255, 255, 255, 0.1));
+}
+
+.telemetry-schedules-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border-faint, rgba(255, 255, 255, 0.05));
+}
+
+.telemetry-schedules-table code {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.telemetry-kanban-board-list,
+.telemetry-kanban-column-list,
+.telemetry-provider-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.telemetry-kanban-board-list > li {
+  margin-bottom: 18px;
+}
+
+.telemetry-kanban-board-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 8px;
+}
+
+.telemetry-kanban-column-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+}
+
+.telemetry-kanban-column-list > li {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.telemetry-kanban-column-name {
+  color: var(--text-secondary);
+}
+
+.telemetry-kanban-column-count {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.telemetry-provider-list > li {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  padding: 4px 0;
+}
+
+.telemetry-provider-name {
+  font-weight: 500;
+}
+
+.telemetry-provider-flag {
+  color: var(--text-muted);
+}
+
+.telemetry-events-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.telemetry-events-list > li {
+  display: grid;
+  grid-template-columns: 130px 1fr max-content;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-faint, rgba(255, 255, 255, 0.05));
+  align-items: baseline;
+}
+
+.telemetry-events-list > li:last-child {
+  border-bottom: none;
+}
+
+.telemetry-event-kind {
+  color: var(--accent, #4ea1ff);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.telemetry-event-summary {
+  color: var(--text-primary);
+}
+
+.telemetry-event-at {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+/* ── Telemetry mutation surface (buttons, dialogs, forms) ── */
+
+.telemetry-summary-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+}
+
+.telemetry-summary-header-row .telemetry-summary-title {
+  margin: 0;
+}
+
+.telemetry-button-primary,
+.telemetry-button-danger {
+  background: var(--accent, #4ea1ff);
+  color: white;
+  border: none;
+  border-radius: 4px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.telemetry-button-primary:disabled,
+.telemetry-button-danger:disabled,
+.telemetry-row-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.telemetry-button-danger {
+  background: #c0392b;
+}
+
+.telemetry-row-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.telemetry-row-actions button {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  border: 1px solid var(--border-faint, rgba(255, 255, 255, 0.08));
+  border-radius: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.telemetry-row-actions button.telemetry-button-danger {
+  background: #c0392b;
+  color: white;
+  border-color: #c0392b;
+}
+
+.telemetry-row-error {
+  color: #e74c3c;
+  font-size: 11px;
+  margin: 4px 0 0;
+}
+
+.telemetry-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.telemetry-dialog {
+  background: var(--bg-primary, #1f1f23);
+  border: 1px solid var(--border-bright, rgba(255, 255, 255, 0.1));
+  border-radius: 8px;
+  padding: 24px 28px;
+  width: min(560px, 90vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.telemetry-form-row {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+
+.telemetry-form-row > span {
+  color: var(--text-muted);
+  font-size: 12px;
+  padding-top: 6px;
+}
+
+.telemetry-form-row input,
+.telemetry-form-row textarea {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-bright, rgba(255, 255, 255, 0.1));
+  color: var(--text-primary);
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.telemetry-form-row textarea {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  resize: vertical;
+}
+
+.telemetry-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.telemetry-dialog-actions button {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  border: 1px solid var(--border-faint, rgba(255, 255, 255, 0.08));
+  border-radius: 4px;
+  padding: 6px 16px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* ========================================================================
    WELCOME SCREEN
    ======================================================================== */

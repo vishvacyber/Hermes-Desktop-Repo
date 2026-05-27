@@ -1,6 +1,26 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AppLocale } from "../shared/i18n/types";
 import type { Attachment } from "../shared/attachments";
+import type {
+  CronJobInput,
+  CronJobPatch,
+  GatewayStatusTelemetry,
+  KanbanBoardCreateRequest,
+  KanbanTaskCreateRequest,
+  KanbanTelemetry,
+  MemoryTelemetry,
+  MutationResult,
+  PersonaTelemetry,
+  ProfilesTelemetry,
+  ProvidersTelemetry,
+  RecentEventsTelemetry,
+  SchedulesTelemetry,
+  SessionsTelemetry,
+  SkillsTelemetry,
+  TelemetryEnvelope,
+  ToolsTelemetry,
+  UsageSummaryTelemetry,
+} from "../shared/telemetry-types";
 
 /**
  * Mirror of the renderer-side `CredentialPoolEntry` ambient type
@@ -952,6 +972,151 @@ const hermesAPI = {
     lines?: number,
   ): Promise<{ content: string; path: string }> =>
     ipcRenderer.invoke("read-logs", logFile, lines),
+
+  // Telemetry (read-only) — capability probe + per-subsystem
+  // endpoints. The renderer should call gatewayStatus() first
+  // (cached by CapabilitiesProvider) and gate the per-subsystem
+  // calls on `capabilities` containing the matching key.
+  telemetry: {
+    gatewayStatus: (): Promise<TelemetryEnvelope<GatewayStatusTelemetry>> =>
+      ipcRenderer.invoke("telemetry-gateway-status"),
+    tools: (profile?: string): Promise<TelemetryEnvelope<ToolsTelemetry>> =>
+      ipcRenderer.invoke("telemetry-tools", profile),
+    memory: (
+      profile?: string,
+    ): Promise<TelemetryEnvelope<MemoryTelemetry>> =>
+      ipcRenderer.invoke("telemetry-memory", profile),
+    schedules: (): Promise<TelemetryEnvelope<SchedulesTelemetry>> =>
+      ipcRenderer.invoke("telemetry-schedules"),
+    kanban: (): Promise<TelemetryEnvelope<KanbanTelemetry>> =>
+      ipcRenderer.invoke("telemetry-kanban"),
+    sessions: (
+      limit?: number,
+    ): Promise<TelemetryEnvelope<SessionsTelemetry>> =>
+      ipcRenderer.invoke("telemetry-sessions", limit),
+    skills: (): Promise<TelemetryEnvelope<SkillsTelemetry>> =>
+      ipcRenderer.invoke("telemetry-skills"),
+    profiles: (): Promise<TelemetryEnvelope<ProfilesTelemetry>> =>
+      ipcRenderer.invoke("telemetry-profiles"),
+    providers: (): Promise<TelemetryEnvelope<ProvidersTelemetry>> =>
+      ipcRenderer.invoke("telemetry-providers"),
+    persona: (
+      profileName?: string,
+    ): Promise<TelemetryEnvelope<PersonaTelemetry>> =>
+      ipcRenderer.invoke("telemetry-persona", profileName),
+    recentEvents: (
+      limit?: number,
+      since?: string,
+    ): Promise<TelemetryEnvelope<RecentEventsTelemetry>> =>
+      ipcRenderer.invoke("telemetry-recent-events", limit, since),
+    usageSummary: (
+      since?: string,
+    ): Promise<TelemetryEnvelope<UsageSummaryTelemetry>> =>
+      ipcRenderer.invoke("telemetry-usage-summary", since),
+  },
+
+  // Kanban mutations (Phase-4 / PR-E2).
+  kanban: {
+    createBoard: (
+      input: KanbanBoardCreateRequest,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("kanban-create-board", input),
+    removeBoard: (
+      slug: string,
+      hard?: boolean,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("kanban-remove-board", slug, hard),
+    createTask: (
+      input: KanbanTaskCreateRequest,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("kanban-create-task", input),
+    deleteTask: (
+      taskId: string,
+      board?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("kanban-delete-task", taskId, board),
+    completeTask: (
+      taskId: string,
+      board?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("kanban-complete-task", taskId, board),
+  },
+
+  // Cron mutations (Phase-4 / PR-E1) — write-path against the
+  // backend's existing /api/jobs/* endpoints. Each call returns
+  // a discriminated MutationResult; consumers branch on `ok`.
+  cron: {
+    create: (input: CronJobInput): Promise<MutationResult> =>
+      ipcRenderer.invoke("cron-create", input),
+    update: (
+      jobId: string,
+      patch: CronJobPatch,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("cron-update", jobId, patch),
+    remove: (jobId: string): Promise<MutationResult> =>
+      ipcRenderer.invoke("cron-delete", jobId),
+    pause: (jobId: string): Promise<MutationResult> =>
+      ipcRenderer.invoke("cron-pause", jobId),
+    resume: (jobId: string): Promise<MutationResult> =>
+      ipcRenderer.invoke("cron-resume", jobId),
+    run: (jobId: string): Promise<MutationResult> =>
+      ipcRenderer.invoke("cron-run", jobId),
+  },
+
+  // Memory / soul / toolset write surface (Phase-4 / PR-E3).
+  // Backed by Codex' /api/memory/* + /api/profiles/{name}/soul +
+  // /api/tools/toolsets/{key} endpoints. Same MutationResult
+  // discriminated-union contract — consumers branch on `ok`.
+  //
+  // Plan v10 / PR-4 — `profile` is the LAST OPTIONAL param on
+  // every memoryEdit method. The TypeScript `optional` is only
+  // there to keep the existing preload shape compatible; at
+  // runtime the adapter REJECTS anything other than the
+  // canonical TONIGHT_ONLY_PROFILE ("mira-uitest") with a
+  // structured MutationResult. UI call sites MUST pass the
+  // app-selected profile explicitly.
+  memoryEdit: {
+    addEntry: (
+      content: string,
+      profile?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("memory-add-entry", content, profile),
+    updateEntry: (
+      index: number,
+      content: string,
+      profile?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("memory-update-entry", index, content, profile),
+    deleteEntry: (
+      index: number,
+      profile?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("memory-delete-entry", index, profile),
+    writeUserProfile: (
+      content: string,
+      profile?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("memory-write-user-profile", content, profile),
+  },
+  soulEdit: {
+    write: (
+      profileName: string,
+      content: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("soul-write", profileName, content),
+    reset: (profileName: string): Promise<MutationResult> =>
+      ipcRenderer.invoke("soul-reset", profileName),
+  },
+  toolsetEdit: {
+    // Plan v11 / Option B — profile is LAST OPTIONAL param.
+    // Adapter strictly allowlists "mira-uitest" tonight.
+    set: (
+      key: string,
+      enabled: boolean,
+      profile?: string,
+    ): Promise<MutationResult> =>
+      ipcRenderer.invoke("toolset-set", key, enabled, profile),
+  },
 };
 
 if (process.contextIsolated) {

@@ -1,5 +1,25 @@
 import type { AppLocale } from "../shared/i18n/types";
 import type { Attachment } from "../shared/attachments";
+import type {
+  CronJobInput,
+  CronJobPatch,
+  GatewayStatusTelemetry,
+  KanbanBoardCreateRequest,
+  KanbanTaskCreateRequest,
+  KanbanTelemetry,
+  MemoryTelemetry,
+  MutationResult,
+  PersonaTelemetry,
+  ProfilesTelemetry,
+  ProvidersTelemetry,
+  RecentEventsTelemetry,
+  SchedulesTelemetry,
+  SessionsTelemetry,
+  SkillsTelemetry,
+  TelemetryEnvelope,
+  ToolsTelemetry,
+  UsageSummaryTelemetry,
+} from "../shared/telemetry-types";
 
 interface ElectronAPI {
   process: {
@@ -770,6 +790,96 @@ interface HermesAPI {
     logFile?: string,
     lines?: number,
   ) => Promise<{ content: string; path: string }>;
+
+  // Telemetry (read-only)
+  telemetry: {
+    gatewayStatus: () => Promise<TelemetryEnvelope<GatewayStatusTelemetry>>;
+    tools: (profile?: string) => Promise<TelemetryEnvelope<ToolsTelemetry>>;
+    memory: (
+      profile?: string,
+    ) => Promise<TelemetryEnvelope<MemoryTelemetry>>;
+    schedules: () => Promise<TelemetryEnvelope<SchedulesTelemetry>>;
+    kanban: () => Promise<TelemetryEnvelope<KanbanTelemetry>>;
+    sessions: (
+      limit?: number,
+    ) => Promise<TelemetryEnvelope<SessionsTelemetry>>;
+    skills: () => Promise<TelemetryEnvelope<SkillsTelemetry>>;
+    profiles: () => Promise<TelemetryEnvelope<ProfilesTelemetry>>;
+    providers: () => Promise<TelemetryEnvelope<ProvidersTelemetry>>;
+    persona: (
+      profileName?: string,
+    ) => Promise<TelemetryEnvelope<PersonaTelemetry>>;
+    recentEvents: (
+      limit?: number,
+      since?: string,
+    ) => Promise<TelemetryEnvelope<RecentEventsTelemetry>>;
+    usageSummary: (
+      since?: string,
+    ) => Promise<TelemetryEnvelope<UsageSummaryTelemetry>>;
+  };
+
+  cron: {
+    create: (input: CronJobInput) => Promise<MutationResult>;
+    update: (jobId: string, patch: CronJobPatch) => Promise<MutationResult>;
+    remove: (jobId: string) => Promise<MutationResult>;
+    pause: (jobId: string) => Promise<MutationResult>;
+    resume: (jobId: string) => Promise<MutationResult>;
+    run: (jobId: string) => Promise<MutationResult>;
+  };
+
+  kanban: {
+    createBoard: (input: KanbanBoardCreateRequest) => Promise<MutationResult>;
+    removeBoard: (slug: string, hard?: boolean) => Promise<MutationResult>;
+    createTask: (input: KanbanTaskCreateRequest) => Promise<MutationResult>;
+    deleteTask: (taskId: string, board?: string) => Promise<MutationResult>;
+    completeTask: (
+      taskId: string,
+      board?: string,
+    ) => Promise<MutationResult>;
+  };
+
+  /** Phase-4 / PR-E3 — memory edit, soul edit, toolset toggle.
+   *
+   * Plan v10 / PR-4 — `profile` is LAST OPTIONAL on every
+   * memoryEdit method (TypeScript optional preserves shape
+   * compat; adapter strictly allowlists "mira-uitest" at
+   * runtime). UI call sites must pass the app-selected
+   * profile explicitly.
+   */
+  memoryEdit: {
+    addEntry: (
+      content: string,
+      profile?: string,
+    ) => Promise<MutationResult>;
+    updateEntry: (
+      index: number,
+      content: string,
+      profile?: string,
+    ) => Promise<MutationResult>;
+    deleteEntry: (
+      index: number,
+      profile?: string,
+    ) => Promise<MutationResult>;
+    writeUserProfile: (
+      content: string,
+      profile?: string,
+    ) => Promise<MutationResult>;
+  };
+  soulEdit: {
+    write: (
+      profileName: string,
+      content: string,
+    ) => Promise<MutationResult>;
+    reset: (profileName: string) => Promise<MutationResult>;
+  };
+  toolsetEdit: {
+    /** Plan v11 / Option B — profile LAST OPTIONAL. */
+    set: (
+      key: string,
+      enabled: boolean,
+      profile?: string,
+    ) => Promise<MutationResult>;
+  };
 }
 
 declare global {
