@@ -133,6 +133,96 @@ function pythonJsonInput(payload: unknown): string {
   return JSON.stringify(payload);
 }
 
+const DEFAULT_REMOTE_HERMES_HOME = "$HOME/.hermes";
+const REMOTE_HERMES_CLI_CANDIDATES = [
+  "$HOME/hermes-agent/.venv/bin/hermes",
+  "$HOME/hermes-agent/venv/bin/hermes",
+  "$HOME/.hermes/hermes-agent/.venv/bin/hermes",
+  "$HOME/.hermes/hermes-agent/venv/bin/hermes",
+  "/opt/hermes/hermes-agent/.venv/bin/hermes",
+  "/opt/hermes/hermes-agent/venv/bin/hermes",
+  "$HOME/.local/bin/hermes",
+];
+
+function sshConfigCacheKey(config: SshConfig): string {
+  return [
+    config.username,
+    config.host,
+    String(config.port || 22),
+    config.keyPath?.trim() || "",
+  ].join("|");
+}
+
+function dockerHermesContainerProbe(): string {
+  return [
+    `c=$(docker ps --filter ancestor=nousresearch/hermes-agent --format "{{.Names}}" 2>/dev/null | head -n 1)`,
+    `[ -n "$c" ] || c=$(docker ps --format "{{.Names}} {{.Image}}" 2>/dev/null | grep -m 1 -E "nousresearch/hermes-agent(:|@|$)" | sed -E "s/[[:space:]].*$//")`,
+  ].join("; ");
+}
+
+function dockerHermesDataHomeProbe(): string {
+  return [
+    dockerHermesContainerProbe(),
+    `if [ -n "$c" ]; then h=$(docker inspect "$c" --format "{{range .Mounts}}{{if eq .Destination \\"/opt/data\\"}}{{.Source}}{{end}}{{end}}" 2>/dev/null || true); [ -n "$h" ] && { printf "%s\\n" "$h"; exit 0; }; fi`,
+  ].join("; ");
+}
+
+function hostHermesKnownPathTest(): string {
+  return REMOTE_HERMES_CLI_CANDIDATES.map((path) => `[ -x ${path} ]`).join(
+    " || ",
+  );
+}
+
+export function buildResolveHermesHomeCommand(): string {
+  const hostHomeChecks = [
+    `[ -f "$HOME/.hermes/config.yaml" ]`,
+    `[ -f "$HOME/.hermes/state.db" ]`,
+    `[ -f "$HOME/.hermes/.env" ]`,
+    `[ -d "$HOME/.hermes/profiles" ]`,
+  ].join(" || ");
+  return [
+    `bash -c 'if (${hostHomeChecks}) && (${hostHermesKnownPathTest()}); then printf "%s\\n" "$HOME/.hermes"; exit 0; fi`,
+    `if command -v docker >/dev/null 2>&1; then ${dockerHermesDataHomeProbe()}; fi`,
+    `if ${hostHomeChecks}; then printf "%s\\n" "$HOME/.hermes"; exit 0; fi`,
+    `printf "%s\\n" "$HOME/.hermes"'`,
+  ].join("; ");
+}
+
+const remoteHermesHomeCache = new Map<string, string>();
+
+async function sshResolveHermesHome(config: SshConfig): Promise<string> {
+  const key = sshConfigCacheKey(config);
+  const cached = remoteHermesHomeCache.get(key);
+  if (cached) return cached;
+  try {
+    const out = await sshExec(config, buildResolveHermesHomeCommand());
+    const home = out.trim() || DEFAULT_REMOTE_HERMES_HOME;
+    remoteHermesHomeCache.set(key, home);
+    return home;
+  } catch {
+    return DEFAULT_REMOTE_HERMES_HOME;
+  }
+}
+
+function joinRemotePath(base: string, ...parts: string[]): string {
+  const root = base.replace(/\/+$/, "");
+  const suffix = parts
+    .filter((part) => part.length > 0)
+    .map((part) => part.replace(/^\/+|\/+$/g, ""))
+    .join("/");
+  return suffix ? `${root}/${suffix}` : root;
+}
+
+export function buildRemoteHermesHomePath(
+  profile?: string,
+  hermesHome = DEFAULT_REMOTE_HERMES_HOME,
+): string {
+  if (profile && profile !== "default") {
+    return joinRemotePath(hermesHome, "profiles", profile);
+  }
+  return hermesHome;
+}
+
 async function sshReadFile(
   config: SshConfig,
   remotePath: string,
@@ -169,11 +259,13 @@ export async function sshListInstalledSkills(
   config: SshConfig,
   profile?: string,
 ): Promise<InstalledSkill[]> {
+  const hermesHome = await sshResolveHermesHome(config);
   const script = `
 import os, json, sys
 payload = json.load(sys.stdin)
 profile = payload.get("profile")
-skills_dir = os.path.expanduser(f"~/.hermes/profiles/{profile}/skills" if profile and profile != "default" else "~/.hermes/skills")
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
+skills_dir = os.path.join(hermes_home, "profiles", profile, "skills") if profile and profile != "default" else os.path.join(hermes_home, "skills")
 skills = []
 
 def read_meta(skill_path):
@@ -213,7 +305,11 @@ if os.path.isdir(skills_dir):
 print(json.dumps(skills))
 `;
   try {
-    const out = await sshPython(config, script, pythonJsonInput({ profile }));
+    const out = await sshPython(
+      config,
+      script,
+      pythonJsonInput({ profile, hermesHome }),
+    );
     const parsed = JSON.parse(out.trim() || "[]") as Array<{
       name: string;
       category: string;
@@ -243,7 +339,7 @@ export async function sshInstallSkill(
   try {
     const stdout = await sshExec(
       config,
-      `hermes skills install ${shellQuote(identifier)} --yes 2>&1`,
+      buildRemoteHermesCmd(["skills", "install", identifier, "--yes"], " 2>&1"),
       undefined,
       120000,
     );
@@ -260,7 +356,7 @@ export async function sshUninstallSkill(
   try {
     const stdout = await sshExec(
       config,
-      `hermes skills uninstall ${shellQuote(name)} 2>&1`,
+      buildRemoteHermesCmd(["skills", "uninstall", name], " 2>&1"),
     );
     return classifySkillCliOutput(stdout ?? "");
   } catch (err) {
@@ -275,7 +371,7 @@ export async function sshSearchSkills(
   try {
     const out = await sshExec(
       config,
-      `hermes skills browse --query ${shellQuote(query)} --json 2>/dev/null || echo "[]"`,
+      `${buildRemoteHermesCmd(["skills", "browse", "--query", query, "--json"], " 2>/dev/null")} || echo "[]"`,
     );
     const parsed = JSON.parse(out.trim() || "[]");
     if (Array.isArray(parsed)) {
@@ -321,29 +417,40 @@ function serializeEntries(
   return entries.map((e) => e.content).join(ENTRY_DELIMITER);
 }
 
-function remoteMemoryPath(profile?: string): string {
-  if (profile && profile !== "default") {
-    return `~/.hermes/profiles/${profile}/memories/MEMORY.md`;
-  }
-  return "~/.hermes/memories/MEMORY.md";
+function remoteMemoryPath(
+  profile?: string,
+  hermesHome = DEFAULT_REMOTE_HERMES_HOME,
+): string {
+  return joinRemotePath(
+    buildRemoteHermesHomePath(profile, hermesHome),
+    "memories",
+    "MEMORY.md",
+  );
 }
 
-function remoteUserPath(profile?: string): string {
-  if (profile && profile !== "default") {
-    return `~/.hermes/profiles/${profile}/memories/USER.md`;
-  }
-  return "~/.hermes/memories/USER.md";
+function remoteUserPath(
+  profile?: string,
+  hermesHome = DEFAULT_REMOTE_HERMES_HOME,
+): string {
+  return joinRemotePath(
+    buildRemoteHermesHomePath(profile, hermesHome),
+    "memories",
+    "USER.md",
+  );
 }
 
 async function sshGetSessionStats(
   config: SshConfig,
   profile?: string,
+  hermesHome?: string,
 ): Promise<{ totalSessions: number; totalMessages: number }> {
+  const home = hermesHome ?? (await sshResolveHermesHome(config));
   const script = `
 import sqlite3, json, os, sys
 payload = json.load(sys.stdin)
 profile = payload.get("profile")
-db = os.path.expanduser(f"~/.hermes/profiles/{profile}/state.db" if profile and profile != "default" else "~/.hermes/state.db")
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
+db = os.path.join(hermes_home, "profiles", profile, "state.db") if profile and profile != "default" else os.path.join(hermes_home, "state.db")
 if not os.path.exists(db):
     print(json.dumps({"totalSessions": 0, "totalMessages": 0}))
     sys.exit(0)
@@ -358,7 +465,11 @@ finally:
     conn.close()
 `;
   try {
-    const out = await sshPython(config, script, pythonJsonInput({ profile }));
+    const out = await sshPython(
+      config,
+      script,
+      pythonJsonInput({ profile, hermesHome: home }),
+    );
     return JSON.parse(out.trim());
   } catch {
     return { totalSessions: 0, totalMessages: 0 };
@@ -369,9 +480,16 @@ export async function sshReadMemory(
   config: SshConfig,
   profile?: string,
 ): Promise<MemoryInfo> {
-  const memContent = await sshReadFile(config, remoteMemoryPath(profile));
-  const userContent = await sshReadFile(config, remoteUserPath(profile));
-  const stats = await sshGetSessionStats(config, profile);
+  const hermesHome = await sshResolveHermesHome(config);
+  const memContent = await sshReadFile(
+    config,
+    remoteMemoryPath(profile, hermesHome),
+  );
+  const userContent = await sshReadFile(
+    config,
+    remoteUserPath(profile, hermesHome),
+  );
+  const stats = await sshGetSessionStats(config, profile, hermesHome);
 
   return {
     memory: {
@@ -398,7 +516,11 @@ export async function sshAddMemoryEntry(
   content: string,
   profile?: string,
 ): Promise<{ success: boolean; error?: string }> {
-  const current = await sshReadFile(config, remoteMemoryPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  const current = await sshReadFile(
+    config,
+    remoteMemoryPath(profile, hermesHome),
+  );
   const entries = parseMemoryEntries(current);
   const newContent = serializeEntries([
     ...entries,
@@ -410,7 +532,7 @@ export async function sshAddMemoryEntry(
       error: `Would exceed memory limit (${newContent.length}/${MEMORY_CHAR_LIMIT} chars)`,
     };
   }
-  await sshWriteFile(config, remoteMemoryPath(profile), newContent);
+  await sshWriteFile(config, remoteMemoryPath(profile, hermesHome), newContent);
   return { success: true };
 }
 
@@ -420,7 +542,11 @@ export async function sshUpdateMemoryEntry(
   content: string,
   profile?: string,
 ): Promise<{ success: boolean; error?: string }> {
-  const current = await sshReadFile(config, remoteMemoryPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  const current = await sshReadFile(
+    config,
+    remoteMemoryPath(profile, hermesHome),
+  );
   const entries = parseMemoryEntries(current);
   if (index < 0 || index >= entries.length)
     return { success: false, error: "Entry not found" };
@@ -432,7 +558,7 @@ export async function sshUpdateMemoryEntry(
       error: `Would exceed memory limit (${newContent.length}/${MEMORY_CHAR_LIMIT} chars)`,
     };
   }
-  await sshWriteFile(config, remoteMemoryPath(profile), newContent);
+  await sshWriteFile(config, remoteMemoryPath(profile, hermesHome), newContent);
   return { success: true };
 }
 
@@ -441,13 +567,17 @@ export async function sshRemoveMemoryEntry(
   index: number,
   profile?: string,
 ): Promise<boolean> {
-  const current = await sshReadFile(config, remoteMemoryPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  const current = await sshReadFile(
+    config,
+    remoteMemoryPath(profile, hermesHome),
+  );
   const entries = parseMemoryEntries(current);
   if (index < 0 || index >= entries.length) return false;
   entries.splice(index, 1);
   await sshWriteFile(
     config,
-    remoteMemoryPath(profile),
+    remoteMemoryPath(profile, hermesHome),
     serializeEntries(entries),
   );
   return true;
@@ -464,7 +594,8 @@ export async function sshWriteUserProfile(
       error: `Exceeds limit (${content.length}/${USER_CHAR_LIMIT} chars)`,
     };
   }
-  await sshWriteFile(config, remoteUserPath(profile), content);
+  const hermesHome = await sshResolveHermesHome(config);
+  await sshWriteFile(config, remoteUserPath(profile, hermesHome), content);
   return { success: true };
 }
 
@@ -477,17 +608,22 @@ You communicate clearly and concisely. When asked to perform tasks, you think st
 You strive to be helpful while being safe and responsible. You respect the user's privacy and handle sensitive information carefully.
 `;
 
-function remoteSoulPath(profile?: string): string {
-  if (profile && profile !== "default")
-    return `~/.hermes/profiles/${profile}/SOUL.md`;
-  return "~/.hermes/SOUL.md";
+function remoteSoulPath(
+  profile?: string,
+  hermesHome = DEFAULT_REMOTE_HERMES_HOME,
+): string {
+  return joinRemotePath(
+    buildRemoteHermesHomePath(profile, hermesHome),
+    "SOUL.md",
+  );
 }
 
 export async function sshReadSoul(
   config: SshConfig,
   profile?: string,
 ): Promise<string> {
-  return await sshReadFile(config, remoteSoulPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  return await sshReadFile(config, remoteSoulPath(profile, hermesHome));
 }
 
 export async function sshWriteSoul(
@@ -496,7 +632,8 @@ export async function sshWriteSoul(
   profile?: string,
 ): Promise<boolean> {
   try {
-    await sshWriteFile(config, remoteSoulPath(profile), content);
+    const hermesHome = await sshResolveHermesHome(config);
+    await sshWriteFile(config, remoteSoulPath(profile, hermesHome), content);
     return true;
   } catch {
     return false;
@@ -625,17 +762,25 @@ function localizeToolDefs(
   }));
 }
 
-function remoteConfigPath(profile?: string): string {
-  if (profile && profile !== "default")
-    return `$HOME/.hermes/profiles/${profile}/config.yaml`;
-  return `$HOME/.hermes/config.yaml`;
+function remoteConfigPath(
+  profile?: string,
+  hermesHome = DEFAULT_REMOTE_HERMES_HOME,
+): string {
+  return joinRemotePath(
+    buildRemoteHermesHomePath(profile, hermesHome),
+    "config.yaml",
+  );
 }
 
 export async function sshGetToolsets(
   config: SshConfig,
   profile?: string,
 ): Promise<ToolsetInfo[]> {
-  const content = await sshReadFile(config, remoteConfigPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  const content = await sshReadFile(
+    config,
+    remoteConfigPath(profile, hermesHome),
+  );
   if (!content) return localizeToolDefs(true);
   const enabled = parseEnabledToolsets(content);
   if (enabled.size === 0 && !content.includes("platform_toolsets"))
@@ -650,7 +795,8 @@ export async function sshSetToolsetEnabled(
   profile?: string,
 ): Promise<boolean> {
   try {
-    const configPath = remoteConfigPath(profile);
+    const hermesHome = await sshResolveHermesHome(config);
+    const configPath = remoteConfigPath(profile, hermesHome);
     const content = await sshReadFile(config, configPath);
     if (!content) return false;
 
@@ -714,17 +860,19 @@ export async function sshSetToolsetEnabled(
 
 // ── Env / Config (Providers) ─────────────────────────────────────────────────
 
-function remoteEnvPath(profile?: string): string {
-  if (profile && profile !== "default")
-    return `~/.hermes/profiles/${profile}/.env`;
-  return "~/.hermes/.env";
+function remoteEnvPath(
+  profile?: string,
+  hermesHome = DEFAULT_REMOTE_HERMES_HOME,
+): string {
+  return joinRemotePath(buildRemoteHermesHomePath(profile, hermesHome), ".env");
 }
 
 export async function sshReadEnv(
   config: SshConfig,
   profile?: string,
 ): Promise<Record<string, string>> {
-  const content = await sshReadFile(config, remoteEnvPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  const content = await sshReadFile(config, remoteEnvPath(profile, hermesHome));
   const result: Record<string, string> = {};
   for (const line of content.split("\n")) {
     const trimmed = line.trim();
@@ -764,7 +912,8 @@ export async function sshSetEnvValue(
   value: string,
   profile?: string,
 ): Promise<void> {
-  const envPath = remoteEnvPath(profile);
+  const hermesHome = await sshResolveHermesHome(config);
+  const envPath = remoteEnvPath(profile, hermesHome);
   const content = await sshReadFile(config, envPath);
 
   if (!content.trim()) {
@@ -971,7 +1120,11 @@ export async function sshGetConfigValue(
   key: string,
   profile?: string,
 ): Promise<string | null> {
-  const content = await sshReadFile(config, remoteConfigPath(profile));
+  const hermesHome = await sshResolveHermesHome(config);
+  const content = await sshReadFile(
+    config,
+    remoteConfigPath(profile, hermesHome),
+  );
   if (!content) return null;
   const hit = locateInYaml(content, key);
   return hit ? hit.value : null;
@@ -988,7 +1141,8 @@ export async function sshSetConfigValue(
       'Config value contains illegal characters: ", \\, or newline',
     );
   }
-  const configPath = remoteConfigPath(profile);
+  const hermesHome = await sshResolveHermesHome(config);
+  const configPath = remoteConfigPath(profile, hermesHome);
   const content = await sshReadFile(config, configPath);
   if (!content) return;
 
@@ -1012,9 +1166,12 @@ export async function sshSetConfigValue(
   await sshWriteFile(config, configPath, updated);
 }
 
-export function sshGetHermesHome(_config: SshConfig, profile?: string): string {
-  if (profile && profile !== "default") return `~/.hermes/profiles/${profile}`;
-  return "~/.hermes";
+export async function sshGetHermesHome(
+  config: SshConfig,
+  profile?: string,
+): Promise<string> {
+  const hermesHome = await sshResolveHermesHome(config);
+  return buildRemoteHermesHomePath(profile, hermesHome);
 }
 
 export async function sshGetModelConfig(
@@ -1046,7 +1203,8 @@ export async function sshSetModelConfig(
   if (baseUrl) {
     await sshSetConfigValue(config, "model.base_url", baseUrl, profile);
   }
-  const configPath = remoteConfigPath(profile);
+  const hermesHome = await sshResolveHermesHome(config);
+  const configPath = remoteConfigPath(profile, hermesHome);
   const content = await sshReadFile(config, configPath);
   if (!content) return;
   let updated = content.replace(/^(\s*streaming:\s*)(\S+)/m, "$1true");
@@ -1072,13 +1230,15 @@ export async function sshListSessions(
   offset = 0,
   profile?: string,
 ): Promise<SessionSummary[]> {
+  const hermesHome = await sshResolveHermesHome(config);
   const script = `
 import sqlite3, json, os, sys
 payload = json.load(sys.stdin)
 profile = payload.get("profile")
 limit = max(1, min(200, int(payload.get("limit") or 30)))
 offset = max(0, int(payload.get("offset") or 0))
-db = os.path.expanduser(f"~/.hermes/profiles/{profile}/state.db" if profile and profile != "default" else "~/.hermes/state.db")
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
+db = os.path.join(hermes_home, "profiles", profile, "state.db") if profile and profile != "default" else os.path.join(hermes_home, "state.db")
 if not os.path.exists(db):
     print("[]"); sys.exit(0)
 conn = sqlite3.connect(db)
@@ -1103,7 +1263,7 @@ conn.close()
     const out = await sshPython(
       config,
       script,
-      pythonJsonInput({ profile, limit, offset }),
+      pythonJsonInput({ profile, limit, offset, hermesHome }),
     );
     return JSON.parse(out.trim() || "[]");
   } catch {
@@ -1116,6 +1276,7 @@ export async function sshGetSessionMessages(
   sessionId: string,
   profile?: string,
 ): Promise<import("./sessions").HistoryItem[]> {
+  const hermesHome = await sshResolveHermesHome(config);
   // Mirror the local getSessionMessages logic over SSH: widen the SELECT to
   // include tool_calls / tool_name / tool_call_id / reasoning columns, then
   // expand each row into one or more HistoryItem entries. Kept inline in
@@ -1126,7 +1287,8 @@ import sqlite3, json, os, sys
 payload = json.load(sys.stdin)
 profile = payload.get("profile")
 session_id = payload.get("sessionId") or ""
-db = os.path.expanduser(f"~/.hermes/profiles/{profile}/state.db" if profile and profile != "default" else "~/.hermes/state.db")
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
+db = os.path.join(hermes_home, "profiles", profile, "state.db") if profile and profile != "default" else os.path.join(hermes_home, "state.db")
 if not os.path.exists(db):
     print("[]"); sys.exit(0)
 conn = sqlite3.connect(db)
@@ -1239,7 +1401,7 @@ conn.close()
     const out = await sshPython(
       config,
       script,
-      pythonJsonInput({ profile, sessionId }),
+      pythonJsonInput({ profile, sessionId, hermesHome }),
     );
     return JSON.parse(out.trim() || "[]");
   } catch {
@@ -1253,13 +1415,15 @@ export async function sshSearchSessions(
   limit = 20,
   profile?: string,
 ): Promise<SearchResult[]> {
+  const hermesHome = await sshResolveHermesHome(config);
   const script = `
 import sqlite3, json, os, sys
 payload = json.load(sys.stdin)
 profile = payload.get("profile")
 query = payload.get("query") or ""
 limit = max(1, min(200, int(payload.get("limit") or 20)))
-db = os.path.expanduser(f"~/.hermes/profiles/{profile}/state.db" if profile and profile != "default" else "~/.hermes/state.db")
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
+db = os.path.join(hermes_home, "profiles", profile, "state.db") if profile and profile != "default" else os.path.join(hermes_home, "state.db")
 if not os.path.exists(db):
     print("[]"); sys.exit(0)
 conn = sqlite3.connect(db)
@@ -1280,7 +1444,7 @@ conn.close()
     const out = await sshPython(
       config,
       script,
-      pythonJsonInput({ profile, query, limit }),
+      pythonJsonInput({ profile, query, limit, hermesHome }),
     );
     return JSON.parse(out.trim() || "[]");
   } catch {
@@ -1306,9 +1470,11 @@ export interface SshProfileInfo {
 export async function sshListProfiles(
   config: SshConfig,
 ): Promise<SshProfileInfo[]> {
+  const hermesHome = await sshResolveHermesHome(config);
   const script = `
-import os, json
-hermes_home = os.path.expanduser("~/.hermes")
+import os, json, sys
+payload = json.load(sys.stdin)
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
 profiles_dir = os.path.join(hermes_home, "profiles")
 profiles = []
 
@@ -1374,7 +1540,11 @@ if os.path.isdir(profiles_dir):
 print(json.dumps(profiles))
 `;
   try {
-    const out = await sshPython(config, script);
+    const out = await sshPython(
+      config,
+      script,
+      pythonJsonInput({ hermesHome }),
+    );
     return JSON.parse(out.trim() || "[]");
   } catch {
     return [
@@ -1402,16 +1572,19 @@ export async function sshCreateProfile(
   try {
     const safe = name.replace(/[^a-zA-Z0-9_-]/g, "");
     if (!safe) return false;
-    const quoted = shellQuote(safe);
+    const hermesHome = await sshResolveHermesHome(config);
+    const fallbackPath = shellQuote(
+      joinRemotePath(hermesHome, "profiles", safe),
+    );
     if (clone) {
       await sshExec(
         config,
-        `hermes profiles create ${quoted} --clone-from default 2>&1 || mkdir -p ~/.hermes/profiles/${quoted}`,
+        `${buildRemoteHermesCmd(["profiles", "create", safe, "--clone-from", "default"], " 2>&1")} || mkdir -p ${fallbackPath}`,
       );
     } else {
       await sshExec(
         config,
-        `hermes profiles create ${quoted} 2>&1 || mkdir -p ~/.hermes/profiles/${quoted}`,
+        `${buildRemoteHermesCmd(["profiles", "create", safe], " 2>&1")} || mkdir -p ${fallbackPath}`,
       );
     }
     return true;
@@ -1427,10 +1600,13 @@ export async function sshDeleteProfile(
   try {
     const safe = name.replace(/[^a-zA-Z0-9_-]/g, "");
     if (!safe || safe === "default") return false;
-    const quoted = shellQuote(safe);
+    const hermesHome = await sshResolveHermesHome(config);
+    const fallbackPath = shellQuote(
+      joinRemotePath(hermesHome, "profiles", safe),
+    );
     await sshExec(
       config,
-      `hermes profiles delete ${quoted} --yes 2>&1 || rm -rf ~/.hermes/profiles/${quoted}`,
+      `${buildRemoteHermesCmd(["profiles", "delete", safe, "--yes"], " 2>&1")} || rm -rf ${fallbackPath}`,
     );
     return true;
   } catch {
@@ -1750,7 +1926,8 @@ export async function sshReadLogs(
 ): Promise<{ content: string; path: string }> {
   const allowed = ["agent.log", "errors.log", "gateway.log"];
   const file = logFile && allowed.includes(logFile) ? logFile : "agent.log";
-  const remotePath = `$HOME/.hermes/logs/${file}`;
+  const hermesHome = await sshResolveHermesHome(config);
+  const remotePath = joinRemotePath(hermesHome, "logs", file);
   try {
     const safeLines = Math.max(
       1,
@@ -1760,9 +1937,9 @@ export async function sshReadLogs(
       config,
       `bash -c 'case "$2" in "~/"*) p="$HOME/\${2#~/}" ;; "\\$HOME/"*) p="$HOME/\${2#\\$HOME/}" ;; *) p="$2" ;; esac; tail -n "$1" -- "$p" 2>/dev/null || echo ""' -- ${shellQuote(String(safeLines))} ${shellQuote(remotePath)}`,
     );
-    return { content: content.trim(), path: `~/.hermes/logs/${file}` };
+    return { content: content.trim(), path: remotePath };
   } catch {
-    return { content: "", path: `~/.hermes/logs/${file}` };
+    return { content: "", path: remotePath };
   }
 }
 
@@ -1797,8 +1974,12 @@ export async function sshGetPlatformEnabled(
   profile?: string,
 ): Promise<Record<string, boolean>> {
   void profile;
+  const hermesHome = await sshResolveHermesHome(config);
   try {
-    const raw = await sshReadFile(config, "$HOME/.hermes/gateway_state.json");
+    const raw = await sshReadFile(
+      config,
+      joinRemotePath(hermesHome, "gateway_state.json"),
+    );
     if (raw.trim()) {
       const state = JSON.parse(raw);
       const platforms = state.platforms || {};
@@ -1825,7 +2006,8 @@ export async function sshSetPlatformEnabled(
   profile?: string,
 ): Promise<void> {
   if (!SSH_SUPPORTED_PLATFORMS.includes(platform)) return;
-  const configPath = remoteConfigPath(profile);
+  const hermesHome = await sshResolveHermesHome(config);
+  const configPath = remoteConfigPath(profile, hermesHome);
   const content = await sshReadFile(config, configPath);
   if (!content) return;
 
@@ -1891,9 +2073,9 @@ export async function sshListCachedSessions(
 // `hermes update`, `hermes dump`, and `hermes --version` when called over
 // SSH as the hermes user.
 //
-// Probe the well-known venv install paths first; fall back to bare `hermes`
-// on PATH only if none of those exist, preserving the old behavior for
-// non-installer deployments.
+// Probe the well-known venv install paths first; then fall back to a single
+// Docker container running the official `nousresearch/hermes-agent` image,
+// then to bare `hermes` on PATH for older/non-standard installs.
 //
 // Each install base is probed with both `.venv` and `venv` — the venv
 // directory name is not fixed, and an install that uses the un-dotted
@@ -1905,20 +2087,12 @@ export async function sshListCachedSessions(
 //
 // Exported for unit testing the probe list without a live remote host.
 export function buildRemoteHermesCmd(args: string[], extraShell = ""): string {
-  const candidates = [
-    "$HOME/hermes-agent/.venv/bin/hermes",
-    "$HOME/hermes-agent/venv/bin/hermes",
-    "$HOME/.hermes/hermes-agent/.venv/bin/hermes",
-    "$HOME/.hermes/hermes-agent/venv/bin/hermes",
-    "/opt/hermes/hermes-agent/.venv/bin/hermes",
-    "/opt/hermes/hermes-agent/venv/bin/hermes",
-    "$HOME/.local/bin/hermes",
-  ];
   const quotedArgs = args.map((a) => shellQuote(a)).join(" ");
-  const probe = candidates
-    .map((p) => `[ -x ${p} ] && exec ${p} ${quotedArgs}${extraShell}`)
-    .join("; ");
-  const script = `${probe}; command -v hermes >/dev/null && exec hermes ${quotedArgs}${extraShell}; echo "ERR: hermes CLI not found on remote PATH or in any known venv location" >&2; exit 1`;
+  const probe = REMOTE_HERMES_CLI_CANDIDATES.map(
+    (p) => `[ -x ${p} ] && exec ${p} ${quotedArgs}${extraShell}`,
+  ).join("; ");
+  const dockerProbe = `if command -v docker >/dev/null 2>&1; then ${dockerHermesContainerProbe()}; [ -n "$c" ] && exec docker exec -u hermes -e HOME=/opt/data -e HERMES_HOME=/opt/data -w /opt/hermes "$c" /opt/hermes/.venv/bin/hermes ${quotedArgs}${extraShell}; fi`;
+  const script = `${probe}; ${dockerProbe}; command -v hermes >/dev/null && exec hermes ${quotedArgs}${extraShell}; echo "ERR: hermes CLI not found on remote PATH, in any known venv location, or in a Hermes Docker container" >&2; exit 1`;
   return `bash -c ${shellQuote(script)}`;
 }
 
@@ -1964,10 +2138,13 @@ export async function sshDiscoverMemoryProviders(
   config: SshConfig,
   profile?: string,
 ): Promise<MemoryProviderInfo[]> {
+  const hermesHome = await sshResolveHermesHome(config);
   const activeProvider =
     (await sshGetConfigValue(config, "memory.provider", profile)) || "";
   const script = `
-import json, os
+import json, os, sys
+payload = json.load(sys.stdin)
+hermes_home = payload.get("hermesHome") or os.path.expanduser("~/.hermes")
 known = {
     "honcho": {"description": "memory.providers.honcho", "envVars": ["HONCHO_API_KEY"]},
     "hindsight": {"description": "memory.providers.hindsight", "envVars": ["HINDSIGHT_API_KEY", "HINDSIGHT_API_URL", "HINDSIGHT_BANK_ID"]},
@@ -1979,7 +2156,7 @@ known = {
     "byterover": {"description": "memory.providers.byterover", "envVars": ["BRV_API_KEY"]},
 }
 roots = [
-    os.path.expanduser("~/.hermes/plugins/memory"),
+    os.path.join(hermes_home, "plugins", "memory"),
     os.path.expanduser("~/hermes/plugins/memory"),
     os.path.expanduser("~/hermes-agent/plugins/memory"),
 ]
@@ -2002,7 +2179,11 @@ for name in sorted(names):
 print(json.dumps(result))
 `;
   try {
-    const out = await sshPython(config, script);
+    const out = await sshPython(
+      config,
+      script,
+      pythonJsonInput({ hermesHome }),
+    );
     return JSON.parse(out.trim() || "[]");
   } catch {
     return [];
@@ -2013,7 +2194,11 @@ print(json.dumps(result))
 
 export async function sshListModels(config: SshConfig): Promise<SavedModel[]> {
   try {
-    const raw = await sshReadFile(config, "$HOME/.hermes/models.json");
+    const hermesHome = await sshResolveHermesHome(config);
+    const raw = await sshReadFile(
+      config,
+      joinRemotePath(hermesHome, "models.json"),
+    );
     if (raw.trim()) return JSON.parse(raw);
   } catch {
     // no models.json on remote yet
@@ -2025,9 +2210,10 @@ export async function sshSaveModels(
   config: SshConfig,
   models: SavedModel[],
 ): Promise<void> {
+  const hermesHome = await sshResolveHermesHome(config);
   await sshWriteFile(
     config,
-    "$HOME/.hermes/models.json",
+    joinRemotePath(hermesHome, "models.json"),
     JSON.stringify(models, null, 2),
   );
 }

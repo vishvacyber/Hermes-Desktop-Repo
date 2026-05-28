@@ -34,7 +34,8 @@ Plain Remote mode only proxies the chat path. **All other screens read
 the local `~/.hermes` directory**, so if you have no Hermes install on the
 desktop's host, those screens look empty even though your remote Hermes
 has data. SSH Tunnel mode proxies every screen via `sshExec` against the
-remote host's `~/.hermes`, which is what you almost certainly want.
+remote host's Hermes data directory, which is what you almost certainly
+want.
 
 ## Prerequisites
 
@@ -48,7 +49,7 @@ On the **desktop machine** (where Hermes Desktop runs):
 On the **remote machine** (where Hermes Agent runs):
 
 - OpenSSH server reachable from the desktop host (port 22 by default).
-- A user account whose `~/.hermes` directory contains your Hermes data
+- A user account that can read/write the remote Hermes data directory
   (more on this below).
 - Your desktop's public key authorized for that user
   (`~/.ssh/authorized_keys`).
@@ -64,6 +65,13 @@ The desktop app's SSH proxy uses paths like `~/.hermes/...` (which
 resolves to `$HOME/.hermes/` of the SSH user). It must log in as the
 **same user that runs Hermes Agent** so that `~` points at the directory
 containing your real data.
+
+For Docker-backed installs using the official `nousresearch/hermes-agent`
+image, SSH Tunnel mode can also discover the host mount backing the
+container's `/opt/data` directory and run the Hermes CLI through
+`docker exec`. In that case, SSH in as a user that can run `docker ps`,
+`docker inspect`, and `docker exec` for that container, and can read/write
+the mounted data directory.
 
 ### Case A — You installed Hermes manually as your own user
 
@@ -116,6 +124,32 @@ SSH in as the `hermes` user. Two things to set up:
 
 Don't. If it currently does, migrate it to a dedicated user before
 exposing SSH to it.
+
+### Case D — Hermes runs in Docker
+
+If the remote uses the official Docker image, Hermes data normally lives
+inside the container at `/opt/data` and is persisted through a host mount
+such as `/data/hermes`. SSH Tunnel mode detects a running
+`nousresearch/hermes-agent` container, maps `/opt/data` back to the host
+mount, and runs CLI commands with:
+
+```bash
+docker exec -u hermes -e HOME=/opt/data -e HERMES_HOME=/opt/data \
+  -w /opt/hermes <container> /opt/hermes/.venv/bin/hermes ...
+```
+
+Verify the remote shape with:
+
+```bash
+ssh -i <key> <user>@<host> \
+  'docker ps --filter ancestor=nousresearch/hermes-agent --format "{{.Names}}"'
+
+ssh -i <key> <user>@<host> \
+  'docker inspect <container> --format "{{range .Mounts}}{{if eq .Destination \"/opt/data\"}}{{.Source}}{{end}}{{end}}"'
+```
+
+The second command should print the host data directory. The SSH user must
+be allowed to access both Docker and that directory.
 
 ## Step-by-step setup
 
@@ -233,7 +267,9 @@ ssh -i <key> <user>@<host> 'ls -la ~/.hermes && pwd'
 The directory should contain `SOUL.md`, `config.yaml`, `auth.json`,
 `memories/`, `profiles/`, etc. If you see `No such file or directory`,
 you're in the wrong account — re-read the **"Which user account"**
-section above.
+section above. For Docker-backed installs, also verify that the SSH user
+can run `docker ps` and that the container has a host mount for
+`/opt/data`.
 
 ### Settings → Hermes Agent shows blank Engine / Released / Python / OpenAI SDK
 

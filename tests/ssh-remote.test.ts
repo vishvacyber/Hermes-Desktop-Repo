@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it, vi } from "vitest";
@@ -14,6 +14,9 @@ import {
   buildGatewayStartCommand,
   buildGatewayStopCommand,
   buildGatewayStatusCommand,
+  buildResolveHermesHomeCommand,
+  buildRemoteHermesHomePath,
+  buildInspectSshHermesTargetCommand,
 } from "../src/main/ssh-remote";
 import type { SshConfig } from "../src/main/ssh-tunnel";
 
@@ -21,6 +24,17 @@ import type { SshConfig } from "../src/main/ssh-tunnel";
 function systemdBranch(command: string): string {
   return command.slice(command.indexOf("then"), command.indexOf("else"));
 }
+
+function hasBash(): boolean {
+  try {
+    execFileSync("bash", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const bashIt = hasBash() ? it : it.skip;
 
 const sshConfig: SshConfig = {
   host: "example.test",
@@ -98,7 +112,7 @@ describe("ssh Hermes command quoting", () => {
     );
   });
 
-  it.each([
+  bashIt.each([
     [
       "multi-word title",
       ["kanban", "create", "My task title", "--triage", "--json"],
@@ -124,7 +138,7 @@ describe("ssh Hermes command quoting", () => {
     expect(parseNulArgs(runWithHermesShim(command))).toEqual(expectedArgs);
   });
 
-  it("preserves existing extraShell redirects", () => {
+  bashIt("preserves existing extraShell redirects", () => {
     const output = runWithHermesShim(
       buildRemoteHermesCmd(["doctor"], " 2>&1"),
     ).toString("utf8");
@@ -194,5 +208,64 @@ describe("buildRemoteHermesCmd venv probe (issue #284)", () => {
 
   it("still falls back to bare hermes on PATH", () => {
     expect(cmd).toContain("command -v hermes");
+  });
+
+  bashIt(
+    "quotes the remote bash script safely for arguments containing apostrophes",
+    () => {
+      const home = mkdtempSync(join(tmpdir(), "hermes-ssh-"));
+      const binDir = join(home, "hermes-agent", ".venv", "bin");
+      const hermesBin = join(binDir, "hermes");
+      mkdirSync(binDir, { recursive: true });
+      writeFileSync(hermesBin, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
+      chmodSync(hermesBin, 0o755);
+      const command = buildRemoteHermesCmd(["skills", "browse", "owner's"]);
+      try {
+        const output = execFileSync("bash", ["-c", command], {
+          env: { HOME: home, PATH: "/usr/bin:/bin" },
+          encoding: "utf-8",
+        });
+        expect(output.trim().split("\n")).toEqual([
+          "skills",
+          "browse",
+          "owner's",
+        ]);
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("falls back to the official Hermes Docker image", () => {
+    expect(cmd).toContain("docker ps");
+    expect(cmd).toContain("nousresearch/hermes-agent");
+    expect(cmd).toContain("docker exec -u hermes");
+    expect(cmd).toContain("HOME=/opt/data");
+    expect(cmd).toContain("/opt/hermes/.venv/bin/hermes");
+    expect(cmd).not.toContain("then;");
+  });
+});
+
+describe("remote Hermes home resolution for Docker deployments", () => {
+  it("maps profile paths under the resolved Hermes home", () => {
+    expect(buildRemoteHermesHomePath(undefined, "/data/hermes")).toBe(
+      "/data/hermes",
+    );
+    expect(buildRemoteHermesHomePath("default", "/data/hermes")).toBe(
+      "/data/hermes",
+    );
+    expect(buildRemoteHermesHomePath("work", "/data/hermes")).toBe(
+      "/data/hermes/profiles/work",
+    );
+  });
+
+  it("discovers the Docker mount backing /opt/data", () => {
+    const cmd = buildResolveHermesHomeCommand();
+    expect(cmd).toContain("$HOME/.hermes/config.yaml");
+    expect(cmd).toContain("$HOME/hermes-agent/.venv/bin/hermes");
+    expect(cmd).toContain("docker inspect");
+    expect(cmd).toContain("nousresearch/hermes-agent");
+    expect(cmd).toContain("/opt/data");
+    expect(cmd).toContain(".Source");
   });
 });
