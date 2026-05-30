@@ -218,6 +218,7 @@ import {
   sshRunUpdate,
   sshRunDump,
   sshDiscoverMemoryProviders,
+  sshInspectHermesTarget,
 } from "./ssh-remote";
 
 process.on("uncaughtException", (err) => {
@@ -697,12 +698,21 @@ function setupIPC(): void {
       keyPath: string,
       remotePort: number,
       localPort: number,
+      dockerContainerName?: string,
     ) => {
       const current = getConnectionConfig();
       setConnectionConfig({
         ...current,
         mode: "ssh",
-        ssh: { host, port, username, keyPath, remotePort, localPort },
+        ssh: {
+          host,
+          port,
+          username,
+          keyPath,
+          remotePort,
+          localPort,
+          dockerContainerName: dockerContainerName?.trim() || "",
+        },
       });
       return true;
     },
@@ -722,6 +732,7 @@ function setupIPC(): void {
       username: string,
       keyPath: string,
       remotePort: number,
+      dockerContainerName?: string,
     ) =>
       testSshConnection({
         host,
@@ -730,6 +741,29 @@ function setupIPC(): void {
         keyPath,
         remotePort,
         localPort: 19642,
+        dockerContainerName: dockerContainerName?.trim() || "",
+      }),
+  );
+
+  ipcMain.handle(
+    "inspect-ssh-hermes-target",
+    (
+      _event,
+      host: string,
+      port: number,
+      username: string,
+      keyPath: string,
+      remotePort: number,
+      dockerContainerName?: string,
+    ) =>
+      sshInspectHermesTarget({
+        host,
+        port,
+        username,
+        keyPath,
+        remotePort,
+        localPort: 19642,
+        dockerContainerName: dockerContainerName?.trim() || "",
       }),
   );
 

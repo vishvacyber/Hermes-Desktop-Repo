@@ -49,6 +49,23 @@ interface CredentialPoolEntry {
   key?: string;
 }
 
+interface SshHermesDockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  ports: string;
+  dataHome: string;
+  matchesRemotePort: boolean;
+}
+
+interface SshHermesTargetInspection {
+  hostInstallFound: boolean;
+  resolvedHermesHome: string | null;
+  dockerContainers: SshHermesDockerContainer[];
+  selectedDockerContainerName: string;
+  error?: string;
+}
+
 interface KanbanTask {
   id: string;
   title: string;
@@ -202,6 +219,7 @@ interface HermesAPI {
       keyPath: string;
       remotePort: number;
       localPort: number;
+      dockerContainerName?: string;
     };
   }>;
   setConnectionConfig: (
@@ -216,6 +234,7 @@ interface HermesAPI {
     keyPath: string,
     remotePort: number,
     localPort: number,
+    dockerContainerName?: string,
   ) => Promise<boolean>;
   testRemoteConnection: (url: string, apiKey?: string) => Promise<boolean>;
   testSshConnection: (
@@ -224,7 +243,16 @@ interface HermesAPI {
     username: string,
     keyPath: string,
     remotePort: number,
+    dockerContainerName?: string,
   ) => Promise<boolean>;
+  inspectSshHermesTarget: (
+    host: string,
+    port: number,
+    username: string,
+    keyPath: string,
+    remotePort: number,
+    dockerContainerName?: string,
+  ) => Promise<SshHermesTargetInspection>;
   isSshTunnelActive: () => Promise<boolean>;
   startSshTunnel: () => Promise<boolean>;
   stopSshTunnel: () => Promise<boolean>;

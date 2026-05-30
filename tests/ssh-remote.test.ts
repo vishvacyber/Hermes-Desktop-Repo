@@ -14,9 +14,9 @@ import {
   buildGatewayStartCommand,
   buildGatewayStopCommand,
   buildGatewayStatusCommand,
+  buildInspectSshHermesTargetCommand,
   buildResolveHermesHomeCommand,
   buildRemoteHermesHomePath,
-  buildInspectSshHermesTargetCommand,
 } from "../src/main/ssh-remote";
 import type { SshConfig } from "../src/main/ssh-tunnel";
 
@@ -25,16 +25,20 @@ function systemdBranch(command: string): string {
   return command.slice(command.indexOf("then"), command.indexOf("else"));
 }
 
-function hasBash(): boolean {
+function resolveExecutable(command: string): string | null {
   try {
-    execFileSync("bash", ["--version"], { stdio: "ignore" });
-    return true;
+    execFileSync(command, ["--version"], { stdio: "ignore" });
+    return command;
   } catch {
-    return false;
+    return null;
   }
 }
 
-const bashIt = hasBash() ? it : it.skip;
+const bashPath = resolveExecutable("bash");
+const python3Path = resolveExecutable("python3");
+
+const bashIt = bashPath ? it : it.skip;
+const bashAndPythonIt = bashPath && python3Path ? it : it.skip;
 
 const sshConfig: SshConfig = {
   host: "example.test",
@@ -46,6 +50,9 @@ const sshConfig: SshConfig = {
 };
 
 function runWithHermesShim(command: string): Buffer {
+  if (!bashPath) {
+    throw new Error("bash is required for this test");
+  }
   const home = mkdtempSync(join(tmpdir(), "hermes-ssh-cmd-home-"));
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
@@ -63,7 +70,7 @@ function runWithHermesShim(command: string): Buffer {
     ].join("\n"),
   );
   chmodSync(hermes, 0o755);
-  return execFileSync("bash", ["-lc", command], {
+  return execFileSync(bashPath, ["-lc", command], {
     env: {
       ...process.env,
       HOME: home,
@@ -158,29 +165,54 @@ describe("ssh gateway commands (issue #285)", () => {
     }
   });
 
-  it("start prefers systemd, falling back to nohup only without a unit", () => {
-    const cmd = buildGatewayStartCommand();
+  it("start prefers systemd, falling back to the Docker-aware Hermes command", () => {
+    const cmd = buildGatewayStartCommand("/data/hermes");
     expect(cmd).toContain("systemctl start hermes.service");
     expect(cmd).toContain("sudo -n systemctl start hermes.service");
     // The nohup fallback must live in the else branch — never alongside
     // systemd, where it would strand the unit in a restart crash-loop.
-    expect(cmd).toContain("nohup hermes gateway start");
+    expect(cmd).toContain("nohup bash -c");
+    expect(cmd).toContain("docker exec -u hermes");
+    expect(cmd).toContain("/data/hermes/gateway.log");
     expect(systemdBranch(cmd)).not.toContain("nohup");
   });
 
-  it("stop routes through systemd, else hermes gateway stop", () => {
-    const cmd = buildGatewayStopCommand();
+  it("stop routes through systemd, else the Docker-aware Hermes command", () => {
+    const cmd = buildGatewayStopCommand("/data/hermes");
     expect(cmd).toContain("systemctl stop hermes.service");
-    expect(cmd).toContain("hermes gateway stop");
-    expect(systemdBranch(cmd)).not.toContain("hermes gateway stop");
+    expect(cmd).toContain("docker exec -u hermes");
+    expect(cmd).toContain("/data/hermes/gateway.pid");
+    expect(systemdBranch(cmd)).not.toContain("docker exec");
     expect(systemdBranch(cmd)).not.toContain("kill");
   });
 
   it("status reports the systemd unit state when managed", () => {
-    const cmd = buildGatewayStatusCommand();
+    const cmd = buildGatewayStatusCommand("/data/hermes");
     expect(cmd).toContain("systemctl is-active hermes.service");
+    expect(cmd).toContain("docker exec -u hermes");
+    expect(cmd).toContain("Gateway is running");
     expect(cmd).toContain("gateway.pid");
     expect(systemdBranch(cmd)).not.toContain("gateway.pid");
+  });
+
+  it("routes unmanaged gateway commands through the selected Docker container", () => {
+    const cmd = buildGatewayStartCommand("/data/hermes", "hermes-prod");
+    expect(cmd).toContain("hermes-prod");
+    expect(cmd).toContain("docker exec -u hermes");
+    expect(cmd).toContain("/data/hermes/gateway.log");
+    expect(cmd).not.toContain("$HOME/hermes-agent/.venv/bin/hermes");
+  });
+
+  it("keeps fallback $HOME gateway paths expandable", () => {
+    expect(buildGatewayStartCommand()).toContain(
+      `> "$HOME"/'.hermes/gateway.log'`,
+    );
+    expect(buildGatewayStopCommand()).toContain(
+      `"$HOME"/'.hermes/gateway.pid'`,
+    );
+    expect(buildGatewayStatusCommand()).toContain(
+      `"$HOME"/'.hermes/gateway.pid'`,
+    );
   });
 });
 
@@ -210,8 +242,14 @@ describe("buildRemoteHermesCmd venv probe (issue #284)", () => {
     expect(cmd).toContain("command -v hermes");
   });
 
+  it("keeps apostrophe-bearing arguments shell-quoted in the remote script", () => {
+    const command = buildRemoteHermesCmd(["skills", "browse", "owner's"]);
+    expect(command).toContain("owner");
+    expect(command).toContain("'\"'\"'");
+  });
+
   bashIt(
-    "quotes the remote bash script safely for arguments containing apostrophes",
+    "executes apostrophe-bearing arguments safely when bash is available",
     () => {
       const home = mkdtempSync(join(tmpdir(), "hermes-ssh-"));
       const binDir = join(home, "hermes-agent", ".venv", "bin");
@@ -221,7 +259,10 @@ describe("buildRemoteHermesCmd venv probe (issue #284)", () => {
       chmodSync(hermesBin, 0o755);
       const command = buildRemoteHermesCmd(["skills", "browse", "owner's"]);
       try {
-        const output = execFileSync("bash", ["-c", command], {
+        if (!bashPath) {
+          throw new Error("bash is required for this test");
+        }
+        const output = execFileSync(bashPath, ["-c", command], {
           env: { HOME: home, PATH: "/usr/bin:/bin" },
           encoding: "utf-8",
         });
@@ -242,7 +283,17 @@ describe("buildRemoteHermesCmd venv probe (issue #284)", () => {
     expect(cmd).toContain("docker exec -u hermes");
     expect(cmd).toContain("HOME=/opt/data");
     expect(cmd).toContain("/opt/hermes/.venv/bin/hermes");
+    expect(cmd).toContain("multiple Hermes Docker containers found");
     expect(cmd).not.toContain("then;");
+  });
+
+  it("uses the selected Docker container without probing host installs", () => {
+    const selected = buildRemoteHermesCmd(["--version"], "", "hermes-prod");
+    expect(selected).toContain("hermes-prod");
+    expect(selected).toContain('grep -Fxq "$c"');
+    expect(selected).toContain("docker exec -u hermes");
+    expect(selected).not.toContain("$HOME/hermes-agent/.venv/bin/hermes");
+    expect(selected).not.toContain("command -v hermes");
   });
 });
 
@@ -267,5 +318,89 @@ describe("remote Hermes home resolution for Docker deployments", () => {
     expect(cmd).toContain("nousresearch/hermes-agent");
     expect(cmd).toContain("/opt/data");
     expect(cmd).toContain(".Source");
+    expect(cmd).toContain("multiple Hermes Docker containers found");
   });
+
+  it("uses the selected Docker container when resolving Hermes home", () => {
+    const cmd = buildResolveHermesHomeCommand("hermes-prod");
+    expect(cmd).toContain("hermes-prod");
+    expect(cmd).toContain("/opt/data");
+    expect(cmd).not.toContain("$HOME/hermes-agent/.venv/bin/hermes");
+  });
+
+  it("builds a remote target inspection command for the settings UI", () => {
+    const cmd = buildInspectSshHermesTargetCommand(8642, "hermes-prod");
+    expect(cmd).toContain("docker");
+    expect(cmd).toContain('selected_name = "hermes-prod"');
+    expect(cmd).toContain("remote_port = 8642");
+    expect(cmd).toContain("matchesRemotePort");
+  });
+
+  bashAndPythonIt(
+    "matches only Docker containers published on the configured remote host port",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "hermes-ssh-docker-"));
+      const binDir = join(root, "bin");
+      const dockerBin = join(binDir, "docker");
+      mkdirSync(binDir, { recursive: true });
+      writeFileSync(
+        dockerBin,
+        `#!/bin/sh
+args="$*"
+if [ "$1" = "ps" ] && printf '%s' "$args" | grep -q -- '--filter ancestor=nousresearch/hermes-agent'; then
+  printf '%s\\n' 'hermes-prod' 'hermes-alt'
+  exit 0
+fi
+if [ "$1" = "ps" ]; then
+  printf 'abc\\thermes-prod\\tnousresearch/hermes-agent:latest\\t0.0.0.0:8642->8642/tcp\\n'
+  printf 'def\\thermes-alt\\tnousresearch/hermes-agent:latest\\t0.0.0.0:9999->8642/tcp\\n'
+  exit 0
+fi
+if [ "$1" = "inspect" ]; then
+  case "$2" in
+    hermes-prod) printf '/data/prod' ;;
+    hermes-alt) printf '/data/alt' ;;
+  esac
+fi
+`,
+      );
+      chmodSync(dockerBin, 0o755);
+      try {
+        if (!bashPath) {
+          throw new Error("bash is required for this test");
+        }
+        const output = execFileSync(
+          bashPath,
+          ["-c", buildInspectSshHermesTargetCommand(8642)],
+          {
+            env: {
+              ...process.env,
+              PATH: `${binDir}:${process.env["PATH"] ?? ""}`,
+            },
+            encoding: "utf-8",
+          },
+        );
+        const parsed = JSON.parse(output) as {
+          dockerContainers: Array<{
+            name: string;
+            matchesRemotePort: boolean;
+          }>;
+        };
+        expect(parsed.dockerContainers).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              name: "hermes-prod",
+              matchesRemotePort: true,
+            }),
+            expect.objectContaining({
+              name: "hermes-alt",
+              matchesRemotePort: false,
+            }),
+          ]),
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

@@ -138,6 +138,13 @@ docker exec -u hermes -e HOME=/opt/data -e HERMES_HOME=/opt/data \
   -w /opt/hermes <container> /opt/hermes/.venv/bin/hermes ...
 ```
 
+Automatic Docker detection uses the host install when present, or one running
+official `nousresearch/hermes-agent` container when that target is unambiguous.
+If several matching containers are running, choose the intended container in
+Settings > Connection > SSH Tunnel > Hermes install target. Desktop then uses
+that same container for CLI commands, gateway controls, logs, sessions, and
+settings reads/writes.
+
 Verify the remote shape with:
 
 ```bash

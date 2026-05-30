@@ -21,6 +21,7 @@ export interface SshConnectionConfig {
   keyPath: string;
   remotePort: number;
   localPort: number;
+  dockerContainerName?: string;
 }
 
 export interface ConnectionConfig {
@@ -78,6 +79,7 @@ export function getConnectionConfig(): ConnectionConfig {
       keyPath: (ssh.keyPath as string) || "",
       remotePort: (ssh.remotePort as number) || 8642,
       localPort: (ssh.localPort as number) || 18642,
+      dockerContainerName: (ssh.dockerContainerName as string) || "",
     },
   };
 }
@@ -1248,11 +1250,11 @@ export function buildCredentialPoolEntry(
   const baseUrl = canonicalProviderBaseUrl(provider) || "";
   // Next priority — pool entries are sorted ascending, so a new entry
   // appended at the end gets the highest priority value.
-  const nextPriority =
-    existingEntries.reduce(
-      (max, e) => (typeof e.priority === "number" ? Math.max(max, e.priority + 1) : max),
-      0,
-    );
+  const nextPriority = existingEntries.reduce(
+    (max, e) =>
+      typeof e.priority === "number" ? Math.max(max, e.priority + 1) : max,
+    0,
+  );
   return {
     id: cryptoRandomId(),
     label: label.trim() || `Key ${existingEntries.length + 1}`,
