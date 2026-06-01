@@ -10,6 +10,11 @@ import {
 } from "../../assets/icons";
 import { getInstallCmd } from "../../constants";
 import { useI18n } from "../../components/useI18n";
+import {
+  formatSshDockerContainer,
+  sshTargetNeedsContainerSelection,
+  useSshTargetInspection,
+} from "../../hooks/useSshTargetInspection";
 
 interface WelcomeProps {
   error: string | null;
@@ -43,8 +48,15 @@ function Welcome({
   const [sshUser, setSshUser] = useState("");
   const [sshKeyPath, setSshKeyPath] = useState("");
   const [sshRemotePort, setSshRemotePort] = useState("");
+  const [sshDockerContainerName, setSshDockerContainerName] = useState("");
   const [sshError, setSshError] = useState<string | null>(null);
   const [sshTesting, setSshTesting] = useState(false);
+  const {
+    inspection: sshTargetInspection,
+    inspecting: sshTargetInspecting,
+    inspect: inspectSshTarget,
+    resetInspection: resetSshTargetInspection,
+  } = useSshTargetInspection();
 
   async function handleConnectRemote(): Promise<void> {
     const url = remoteUrl.trim();
@@ -72,33 +84,68 @@ function Welcome({
     }
   }
 
+  function getSshDraft(): {
+    host: string;
+    port: number;
+    username: string;
+    keyPath: string;
+    remotePort: number;
+    dockerContainerName: string;
+  } {
+    return {
+      host: sshHost.trim(),
+      port: parseInt(sshPort, 10) || 22,
+      username: sshUser.trim(),
+      keyPath: sshKeyPath.trim(),
+      remotePort: parseInt(sshRemotePort, 10) || 8642,
+      dockerContainerName: sshDockerContainerName.trim(),
+    };
+  }
+
   async function handleConnectSsh(): Promise<void> {
-    const host = sshHost.trim();
-    const user = sshUser.trim();
-    if (!host || !user) {
+    const draft = getSshDraft();
+    if (!draft.host || !draft.username) {
       setSshError("Host and username are required.");
       return;
     }
-    const port = parseInt(sshPort, 10) || 22;
-    const remotePort = parseInt(sshRemotePort, 10) || 8642;
     setSshTesting(true);
     setSshError(null);
     try {
       const ok = await window.hermesAPI.testSshConnection(
-        host,
-        port,
-        user,
-        sshKeyPath.trim(),
-        remotePort,
+        draft.host,
+        draft.port,
+        draft.username,
+        draft.keyPath,
+        draft.remotePort,
+        draft.dockerContainerName,
       );
       if (ok) {
+        const inspection = await inspectSshTarget(draft);
+        if (
+          sshTargetNeedsContainerSelection(
+            inspection,
+            draft.dockerContainerName,
+          )
+        ) {
+          setSshError(
+            "Multiple Hermes Docker containers were found. Choose the one Desktop should use, then connect again.",
+          );
+          return;
+        }
+        if (inspection?.error) {
+          setSshError(
+            `SSH connected, target inspection failed: ${inspection.error}`,
+          );
+          return;
+        }
         await window.hermesAPI.setSshConfig(
-          host,
-          port,
-          user,
-          sshKeyPath.trim(),
-          remotePort,
+          draft.host,
+          draft.port,
+          draft.username,
+          draft.keyPath,
+          draft.remotePort,
           18642,
+          draft.dockerContainerName,
         );
         onRecheck();
       } else {
@@ -112,6 +159,15 @@ function Welcome({
       setSshTesting(false);
     }
   }
+
+  const sshDockerContainers = sshTargetInspection?.dockerContainers ?? [];
+  const hasSavedSshDockerContainer =
+    sshDockerContainerName.trim().length > 0 &&
+    !sshDockerContainers.some((c) => c.name === sshDockerContainerName.trim());
+  const needsSshDockerSelection = sshTargetNeedsContainerSelection(
+    sshTargetInspection,
+    sshDockerContainerName,
+  );
 
   if (panel === "remote") {
     return (
@@ -214,7 +270,10 @@ function Welcome({
                 className="welcome-remote-input"
                 placeholder="192.168.1.100 or myserver.local"
                 value={sshHost}
-                onChange={(e) => setSshHost(e.target.value)}
+                onChange={(e) => {
+                  setSshHost(e.target.value);
+                  resetSshTargetInspection();
+                }}
                 autoFocus
               />
             </div>
@@ -225,7 +284,10 @@ function Welcome({
                 className="welcome-remote-input"
                 placeholder="22"
                 value={sshPort}
-                onChange={(e) => setSshPort(e.target.value)}
+                onChange={(e) => {
+                  setSshPort(e.target.value);
+                  resetSshTargetInspection();
+                }}
               />
             </div>
           </div>
@@ -238,7 +300,10 @@ function Welcome({
             className="welcome-remote-input"
             placeholder="hermes"
             value={sshUser}
-            onChange={(e) => setSshUser(e.target.value)}
+            onChange={(e) => {
+              setSshUser(e.target.value);
+              resetSshTargetInspection();
+            }}
           />
 
           <label className="welcome-remote-label" style={{ marginTop: 12 }}>
@@ -252,7 +317,10 @@ function Welcome({
             className="welcome-remote-input"
             placeholder="~/.ssh/id_rsa"
             value={sshKeyPath}
-            onChange={(e) => setSshKeyPath(e.target.value)}
+            onChange={(e) => {
+              setSshKeyPath(e.target.value);
+              resetSshTargetInspection();
+            }}
           />
 
           <label className="welcome-remote-label" style={{ marginTop: 12 }}>
@@ -266,8 +334,45 @@ function Welcome({
             className="welcome-remote-input"
             placeholder="8642"
             value={sshRemotePort}
-            onChange={(e) => setSshRemotePort(e.target.value)}
+            onChange={(e) => {
+              setSshRemotePort(e.target.value);
+              resetSshTargetInspection();
+            }}
           />
+
+          {(sshDockerContainers.length > 0 ||
+            sshDockerContainerName.trim().length > 0) && (
+            <>
+              <label className="welcome-remote-label" style={{ marginTop: 12 }}>
+                Hermes install target
+              </label>
+              <select
+                className="welcome-remote-input"
+                value={sshDockerContainerName}
+                onChange={(e) => {
+                  setSshDockerContainerName(e.target.value);
+                  setSshError(null);
+                }}
+              >
+                <option value="">Auto-detect</option>
+                {hasSavedSshDockerContainer && (
+                  <option value={sshDockerContainerName}>
+                    {sshDockerContainerName} (saved)
+                  </option>
+                )}
+                {sshDockerContainers.map((container) => (
+                  <option key={container.name} value={container.name}>
+                    {formatSshDockerContainer(container)}
+                  </option>
+                ))}
+              </select>
+              {needsSshDockerSelection && (
+                <p className="welcome-remote-error">
+                  Choose the Hermes Docker container Desktop should use.
+                </p>
+              )}
+            </>
+          )}
 
           <div className="welcome-remote-row" style={{ marginTop: 16 }}>
             <button
@@ -278,7 +383,9 @@ function Welcome({
             >
               {sshTesting ? (
                 <>
-                  Testing SSH connection…
+                  {sshTargetInspecting
+                    ? "Detecting target..."
+                    : "Testing SSH connection..."}
                   <Spinner size={14} className="animate-spin" />
                 </>
               ) : (

@@ -13,6 +13,7 @@ export interface SshConfig {
   keyPath: string;
   remotePort: number;
   localPort: number;
+  dockerContainerName?: string;
 }
 
 let tunnelProcess: ChildProcess | null = null;

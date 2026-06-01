@@ -21,6 +21,23 @@ interface CredentialPoolEntry {
   key?: string;
 }
 
+interface SshHermesDockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  ports: string;
+  dataHome: string;
+  matchesRemotePort: boolean;
+}
+
+interface SshHermesTargetInspection {
+  hostInstallFound: boolean;
+  resolvedHermesHome: string | null;
+  dockerContainers: SshHermesDockerContainer[];
+  selectedDockerContainerName: string;
+  error?: string;
+}
+
 const electronAPI = {
   process: {
     platform: process.platform,
@@ -158,6 +175,7 @@ const hermesAPI = {
     mode: "local" | "remote" | "ssh";
     remoteUrl: string;
     hasApiKey: boolean;
+    apiKeyLength: number;
     ssh: {
       host: string;
       port: number;
@@ -165,6 +183,7 @@ const hermesAPI = {
       keyPath: string;
       remotePort: number;
       localPort: number;
+      dockerContainerName?: string;
     };
   }> => ipcRenderer.invoke("get-connection-config"),
 
@@ -182,6 +201,7 @@ const hermesAPI = {
     keyPath: string,
     remotePort: number,
     localPort: number,
+    dockerContainerName?: string,
   ): Promise<boolean> =>
     ipcRenderer.invoke(
       "set-ssh-config",
@@ -191,6 +211,7 @@ const hermesAPI = {
       keyPath,
       remotePort,
       localPort,
+      dockerContainerName,
     ),
 
   testRemoteConnection: (url: string, apiKey?: string): Promise<boolean> =>
@@ -202,6 +223,7 @@ const hermesAPI = {
     username: string,
     keyPath: string,
     remotePort: number,
+    dockerContainerName?: string,
   ): Promise<boolean> =>
     ipcRenderer.invoke(
       "test-ssh-connection",
@@ -210,6 +232,25 @@ const hermesAPI = {
       username,
       keyPath,
       remotePort,
+      dockerContainerName,
+    ),
+
+  inspectSshHermesTarget: (
+    host: string,
+    port: number,
+    username: string,
+    keyPath: string,
+    remotePort: number,
+    dockerContainerName?: string,
+  ): Promise<SshHermesTargetInspection> =>
+    ipcRenderer.invoke(
+      "inspect-ssh-hermes-target",
+      host,
+      port,
+      username,
+      keyPath,
+      remotePort,
+      dockerContainerName,
     ),
 
   isSshTunnelActive: (): Promise<boolean> =>

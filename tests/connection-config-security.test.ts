@@ -122,12 +122,14 @@ describe("connection config secret exposure", () => {
         keyPath: "~/.ssh/id_rsa",
         remotePort: 8642,
         localPort: 18642,
+        dockerContainerName: "hermes-prod",
       },
     });
 
     const publicConfig = getPublicConnectionConfig();
     expect(publicConfig.mode).toBe("ssh");
     expect(publicConfig.ssh.host).toBe("example.internal");
+    expect(publicConfig.ssh.dockerContainerName).toBe("hermes-prod");
     expect("apiKey" in publicConfig).toBe(false);
     expect(JSON.stringify(publicConfig)).not.toContain("remote-secret");
   });

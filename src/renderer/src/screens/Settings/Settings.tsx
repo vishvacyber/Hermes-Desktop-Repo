@@ -15,6 +15,12 @@ import {
   getAnalyticsConsent,
   setAnalyticsConsent,
 } from "../../utils/analytics";
+import {
+  formatSshDockerContainer,
+  sshTargetInspectionMatchesSelection,
+  sshTargetNeedsContainerSelection,
+  useSshTargetInspection,
+} from "../../hooks/useSshTargetInspection";
 
 const TELEGRAM_COMMUNITY_URL = "https://t.me/hermes_agent_desktop";
 
@@ -114,6 +120,13 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
   const [sshUser, setSshUser] = useState("");
   const [sshKeyPath, setSshKeyPath] = useState("");
   const [sshRemotePort, setSshRemotePort] = useState("");
+  const [sshDockerContainerName, setSshDockerContainerName] = useState("");
+  const {
+    inspection: sshTargetInspection,
+    inspecting: sshTargetInspecting,
+    inspect: inspectSshTarget,
+    resetInspection: resetSshTargetInspection,
+  } = useSshTargetInspection();
 
   // Backup / Import state
   const [backingUp, setBackingUp] = useState(false);
@@ -162,6 +175,7 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
     setSshUser(conn.ssh?.username || "");
     setSshKeyPath(conn.ssh?.keyPath || "");
     setSshRemotePort(conn.ssh?.remotePort ? String(conn.ssh.remotePort) : "");
+    setSshDockerContainerName(conn.ssh?.dockerContainerName || "");
     setApiServerKeyMissing(!keyStatus.hasKey);
     connLoaded.current = true;
 
@@ -250,15 +264,68 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
     return connApiKey.trim();
   }
 
+  function getSshDraft(dockerContainerName = sshDockerContainerName): {
+    host: string;
+    port: number;
+    username: string;
+    keyPath: string;
+    remotePort: number;
+    dockerContainerName: string;
+  } {
+    return {
+      host: sshHost.trim(),
+      port: parseInt(sshPort, 10) || 22,
+      username: sshUser.trim(),
+      keyPath: sshKeyPath.trim(),
+      remotePort: parseInt(sshRemotePort, 10) || 8642,
+      dockerContainerName: dockerContainerName.trim(),
+    };
+  }
+
+  async function inspectCurrentSshTarget(
+    dockerContainerName = sshDockerContainerName,
+  ): Promise<Awaited<
+    ReturnType<Window["hermesAPI"]["inspectSshHermesTarget"]>
+  > | null> {
+    const draft = getSshDraft(dockerContainerName);
+    if (!draft.host || !draft.username) {
+      setConnStatus("Host and username are required");
+      return null;
+    }
+    return await inspectSshTarget(draft);
+  }
+
   async function handleSaveConnection(): Promise<void> {
     if (connMode === "ssh") {
+      const draft = getSshDraft();
+      if (!draft.host || !draft.username) {
+        setConnStatus("Host and username are required");
+        return;
+      }
+      const inspection = sshTargetInspectionMatchesSelection(
+        sshTargetInspection,
+        draft.dockerContainerName,
+      )
+        ? sshTargetInspection
+        : await inspectCurrentSshTarget(draft.dockerContainerName);
+      if (
+        sshTargetNeedsContainerSelection(inspection, draft.dockerContainerName)
+      ) {
+        setConnStatus("Choose which Hermes Docker container to use");
+        return;
+      }
+      if (inspection?.error) {
+        setConnStatus(inspection.error);
+        return;
+      }
       await window.hermesAPI.setSshConfig(
-        sshHost.trim(),
-        parseInt(sshPort, 10) || 22,
-        sshUser.trim(),
-        sshKeyPath.trim(),
-        parseInt(sshRemotePort, 10) || 8642,
+        draft.host,
+        draft.port,
+        draft.username,
+        draft.keyPath,
+        draft.remotePort,
         18642,
+        draft.dockerContainerName,
       );
     } else {
       const apiKey = getConnectionApiKeyForSave();
@@ -285,21 +352,36 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
 
   async function handleTestConnection(): Promise<void> {
     if (connMode === "ssh") {
-      if (!sshHost.trim() || !sshUser.trim()) {
+      const draft = getSshDraft();
+      if (!draft.host || !draft.username) {
         setConnStatus("Host and username are required");
         return;
       }
       setConnTesting(true);
       setConnStatus(null);
       const ok = await window.hermesAPI.testSshConnection(
-        sshHost.trim(),
-        parseInt(sshPort, 10) || 22,
-        sshUser.trim(),
-        sshKeyPath.trim(),
-        parseInt(sshRemotePort, 10) || 8642,
+        draft.host,
+        draft.port,
+        draft.username,
+        draft.keyPath,
+        draft.remotePort,
+        draft.dockerContainerName,
       );
+      const inspection = ok ? await inspectSshTarget(draft) : null;
       setConnTesting(false);
-      setConnStatus(ok ? "SSH tunnel connected!" : "Could not connect via SSH");
+      if (!ok) {
+        setConnStatus("Could not connect via SSH");
+      } else if (
+        sshTargetNeedsContainerSelection(inspection, draft.dockerContainerName)
+      ) {
+        setConnStatus("Choose which Hermes Docker container to use");
+      } else if (inspection?.error) {
+        setConnStatus(
+          `SSH connected, target inspection failed: ${inspection.error}`,
+        );
+      } else {
+        setConnStatus("SSH tunnel connected!");
+      }
     } else {
       const url = connRemoteUrl.trim();
       if (!url) {
@@ -416,6 +498,21 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
     const updateInfo = updateMatch?.[1]?.trim() || null;
     return { version, date, python, sdk, updateInfo };
   })();
+  const sshDockerContainers = sshTargetInspection?.dockerContainers ?? [];
+  const hasSavedSshDockerContainer =
+    sshDockerContainerName.trim().length > 0 &&
+    !sshDockerContainers.some((c) => c.name === sshDockerContainerName.trim());
+  const sshTargetInspectionMatchesCurrentSelection =
+    sshTargetInspectionMatchesSelection(
+      sshTargetInspection,
+      sshDockerContainerName,
+    );
+  const needsSshDockerSelection =
+    sshTargetInspectionMatchesCurrentSelection &&
+    sshTargetNeedsContainerSelection(
+      sshTargetInspection,
+      sshDockerContainerName,
+    );
 
   return (
     <div className="settings-container">
@@ -727,7 +824,10 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
                 className="input"
                 type="text"
                 value={sshHost}
-                onChange={(e) => setSshHost(e.target.value)}
+                onChange={(e) => {
+                  setSshHost(e.target.value);
+                  resetSshTargetInspection();
+                }}
                 placeholder="192.168.1.100 or myserver.local"
               />
             </div>
@@ -737,7 +837,10 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
                 className="input"
                 type="number"
                 value={sshPort}
-                onChange={(e) => setSshPort(e.target.value)}
+                onChange={(e) => {
+                  setSshPort(e.target.value);
+                  resetSshTargetInspection();
+                }}
                 placeholder="22"
               />
             </div>
@@ -747,7 +850,10 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
                 className="input"
                 type="text"
                 value={sshUser}
-                onChange={(e) => setSshUser(e.target.value)}
+                onChange={(e) => {
+                  setSshUser(e.target.value);
+                  resetSshTargetInspection();
+                }}
                 placeholder="hermes"
               />
             </div>
@@ -762,7 +868,10 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
                 className="input"
                 type="text"
                 value={sshKeyPath}
-                onChange={(e) => setSshKeyPath(e.target.value)}
+                onChange={(e) => {
+                  setSshKeyPath(e.target.value);
+                  resetSshTargetInspection();
+                }}
                 placeholder="~/.ssh/id_rsa"
               />
             </div>
@@ -777,7 +886,10 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
                 className="input"
                 type="number"
                 value={sshRemotePort}
-                onChange={(e) => setSshRemotePort(e.target.value)}
+                onChange={(e) => {
+                  setSshRemotePort(e.target.value);
+                  resetSshTargetInspection();
+                }}
                 placeholder="8642"
               />
               <div className="settings-field-hint">
@@ -793,17 +905,82 @@ function Settings({ profile }: { profile?: string }): React.JSX.Element {
                 ; SSH will fail closed if that key changes later.
               </div>
             </div>
+            <div className="settings-field">
+              <label className="settings-field-label">
+                Hermes install target{" "}
+                <span style={{ fontWeight: 400, opacity: 0.6 }}>
+                  (optional)
+                </span>
+              </label>
+              <div className="settings-input-row">
+                <select
+                  className="input settings-select"
+                  value={sshDockerContainerName}
+                  onChange={(e) => {
+                    setSshDockerContainerName(e.target.value);
+                    setConnStatus(null);
+                  }}
+                >
+                  <option value="">Auto-detect</option>
+                  {hasSavedSshDockerContainer && (
+                    <option value={sshDockerContainerName}>
+                      {sshDockerContainerName} (saved)
+                    </option>
+                  )}
+                  {sshDockerContainers.map((container) => (
+                    <option key={container.name} value={container.name}>
+                      {formatSshDockerContainer(container)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn btn-secondary settings-toggle-btn"
+                  onClick={() => void inspectCurrentSshTarget()}
+                  disabled={
+                    sshTargetInspecting || !sshHost.trim() || !sshUser.trim()
+                  }
+                >
+                  {sshTargetInspecting ? "Detecting..." : "Detect"}
+                </button>
+              </div>
+              <div className="settings-field-hint">
+                Auto uses the host install when present. Select a Docker
+                container when the SSH host runs more than one Hermes container.
+              </div>
+              {needsSshDockerSelection && (
+                <div className="settings-hermes-result error">
+                  Multiple Hermes Docker containers found. Choose the container
+                  Desktop should read and control.
+                </div>
+              )}
+              {sshTargetInspectionMatchesCurrentSelection &&
+                sshTargetInspection?.error && (
+                  <div className="settings-hermes-result error">
+                    {sshTargetInspection.error}
+                  </div>
+                )}
+              {sshTargetInspectionMatchesCurrentSelection &&
+                sshTargetInspection &&
+                !needsSshDockerSelection &&
+                !sshTargetInspection.error && (
+                  <div className="settings-hermes-result success">
+                    Target resolved to{" "}
+                    {sshTargetInspection.resolvedHermesHome || "Hermes CLI"}
+                  </div>
+                )}
+            </div>
             <div className="settings-hermes-actions">
               <button
                 className="btn btn-secondary"
                 onClick={handleTestConnection}
-                disabled={connTesting}
+                disabled={connTesting || sshTargetInspecting}
               >
                 {connTesting ? "Testing SSH…" : "Test SSH Connection"}
               </button>
               <button
                 className="btn btn-primary"
                 onClick={handleSaveConnection}
+                disabled={sshTargetInspecting}
               >
                 {t("settings.save")}
               </button>
