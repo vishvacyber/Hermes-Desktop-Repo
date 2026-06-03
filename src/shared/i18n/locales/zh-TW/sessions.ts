@@ -1,6 +1,6 @@
 export default {
   title: "工作階段",
-  searchPlaceholder: "搜尋工作階段...",
+  searchPlaceholder: "搜尋工作階段…",
   noResults: "找不到結果",
   noResultsHint: "試試其他搜尋詞",
   empty: "還沒有工作階段",
@@ -19,5 +19,5 @@ export default {
   deleteClose: "關閉刪除確認",
   deleteCancel: "取消",
   deleteConfirmAction: "刪除",
-  deleteDeleting: "正在刪除...",
+  deleteDeleting: "正在刪除…",
 } as const;
