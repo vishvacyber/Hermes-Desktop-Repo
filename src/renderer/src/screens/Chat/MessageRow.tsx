@@ -116,7 +116,7 @@ export const MessageRow = memo(function MessageRow({
       ) : (
         <HermesAvatar />
       )}
-      <div className={`chat-bubble chat-bubble-${msg.role}`}>
+      <div className={`chat-bubble chat-bubble-${msg.role}`} dir="auto">
         {hasAttachments && (
           <div className="chat-message-attachments">
             {msg.attachments!.map((att) => (
