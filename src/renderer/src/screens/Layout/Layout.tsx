@@ -18,6 +18,10 @@ import Models from "../Models/Models";
 import Providers from "../Providers/Providers";
 import Schedules from "../Schedules/Schedules";
 import Kanban from "../Kanban/Kanban";
+import Dashboard from "../Dashboard/Dashboard";
+import MCP from "../MCP/MCP";
+import Swarm from "../Swarm/Swarm";
+import Ecosystem from "../Ecosystem/Ecosystem";
 import RemoteNotice from "../../components/RemoteNotice";
 import VerifyWarningBanner from "../../components/VerifyWarningBanner";
 import hermeslogo from "../../assets/hermes-one.svg";
@@ -35,6 +39,9 @@ import {
   Timer,
   Kanban as KanbanIcon,
   Download,
+  LayoutDashboard,
+  Network,
+  Globe,
 } from "../../assets/icons";
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "../../components/useI18n";
@@ -44,6 +51,7 @@ type View =
   | "sessions"
   | "discover"
   | "agents"
+  | "dashboard"
   | "office"
   | "models"
   | "providers"
@@ -52,11 +60,15 @@ type View =
   | "tools"
   | "schedules"
   | "kanban"
+  | "mcp"
+  | "swarm"
+  | "ecosystem"
   | "gateway"
   | "settings";
 
 const NAV_ITEMS: { view: View; icon: LucideIcon; labelKey: string }[] = [
   { view: "chat", icon: ChatBubble, labelKey: "navigation.chat" },
+  { view: "dashboard", icon: LayoutDashboard, labelKey: "navigation.dashboard" },
   { view: "sessions", icon: Clock, labelKey: "navigation.sessions" },
   { view: "discover", icon: Compass, labelKey: "navigation.discover" },
   // "agents" (Profiles) is reached from the sidebar-footer ProfileSwitcher's
@@ -69,10 +81,20 @@ const NAV_ITEMS: { view: View; icon: LucideIcon; labelKey: string }[] = [
   // longer a top-level nav item.
   { view: "memory", icon: Brain, labelKey: "navigation.memory" },
   { view: "tools", icon: Wrench, labelKey: "navigation.tools" },
+  { view: "mcp", icon: Network, labelKey: "navigation.mcp" },
   { view: "schedules", icon: Timer, labelKey: "navigation.schedules" },
+  { view: "swarm", icon: Globe, labelKey: "navigation.swarm" },
+  { view: "ecosystem", icon: Globe, labelKey: "navigation.ecosystem" },
   { view: "gateway", icon: Signal, labelKey: "navigation.gateway" },
   { view: "settings", icon: SettingsIcon, labelKey: "navigation.settings" },
 ];
+
+const SHOW_SWARM =
+  import.meta.env.DEV || import.meta.env.VITE_EXPERIMENTAL_SWARM === "1";
+
+const VISIBLE_NAV_ITEMS = NAV_ITEMS.filter(
+  (item) => item.view !== "swarm" || SHOW_SWARM,
+);
 
 interface LayoutProps {
   verifyWarning?: boolean;
@@ -245,7 +267,7 @@ function Layout({
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map(({ view: v, icon: Icon, labelKey }) => (
+          {VISIBLE_NAV_ITEMS.map(({ view: v, icon: Icon, labelKey }) => (
             <button
               key={v}
               className={`sidebar-nav-item ${view === v ? "active" : ""}`}
@@ -354,6 +376,12 @@ function Layout({
           </div>
         )}
 
+        {visitedViews.has("dashboard") && (
+          <div style={paneStyle("dashboard")}>
+            <Dashboard profile={activeProfile} />
+          </div>
+        )}
+
         {visitedViews.has("office") && (
           <div style={paneStyle("office")}>
             <Office profile={activeProfile} visible={view === "office"} />
@@ -422,6 +450,24 @@ function Layout({
             ) : (
               <Kanban profile={activeProfile} visible={view === "kanban"} />
             )}
+          </div>
+        )}
+
+        {visitedViews.has("mcp") && (
+          <div style={paneStyle("mcp")}>
+            <MCP profile={activeProfile} />
+          </div>
+        )}
+
+        {visitedViews.has("swarm") && (
+          <div style={paneStyle("swarm")}>
+            <Swarm />
+          </div>
+        )}
+
+        {visitedViews.has("ecosystem") && (
+          <div style={paneStyle("ecosystem")}>
+            <Ecosystem profile={activeProfile} />
           </div>
         )}
 
