@@ -16,6 +16,7 @@ export default {
   add: "Добавить",
   create: "Создать",
   close: "Закрыть",
+  dismiss: "Скрыть",
   confirm: "Подтвердить",
   reset: "Сбросить",
   back: "Назад",

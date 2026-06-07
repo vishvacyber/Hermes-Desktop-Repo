@@ -21,6 +21,7 @@ export default {
   localTag: "任意 OpenAI 相容 API",
   // Local presets
   lmstudio: "LM Studio",
+  atomicchat: "Atomic Chat",
   ollama: "Ollama",
   vllm: "vLLM",
   llamacpp: "llama.cpp",
@@ -83,6 +84,8 @@ export default {
   googleHint: "直接使用 Gemini 模型",
   xaiApiKey: "xAI (Grok) API Key",
   xaiHint: "直接使用 Grok 模型",
+  xiaomiApiKey: "Xiaomi MiMo API Key",
+  xiaomiHint: "直接使用 MiMo 模型",
   exaApiKey: "Exa Search API Key",
   exaHint: "AI 原生網頁搜尋",
   parallelApiKey: "Parallel API Key",

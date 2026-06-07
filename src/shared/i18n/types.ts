@@ -3,9 +3,11 @@ export type AppLocale =
   | "es"
   | "id"
   | "ja"
+  | "pl"
   | "pt-BR"
   | "pt-PT"
   | "ru"
+  | "tr"
   | "zh-CN"
   | "zh-TW";
 

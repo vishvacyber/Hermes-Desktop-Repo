@@ -8,6 +8,7 @@ export default {
   createFailed: "Не удалось создать профиль",
   creating: "Создание...",
   create: "Создать",
+  deleteFailed: "Не удалось удалить профиль",
   active: "Активен",
   noModel: "Модель не выбрана",
   skillsCount: "Навыков: {{count}}",
@@ -20,4 +21,7 @@ export default {
   deleteTitle: "Удалить агента",
   auto: "Авто",
   local: "Локально",
+  manageProfiles: "Управлять профилями",
+  switchProfile: "Переключить профиль",
+  defaultTag: "по умолчанию",
 } as const;

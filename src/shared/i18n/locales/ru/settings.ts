@@ -12,6 +12,16 @@ export default {
     light: "Светлая",
     dark: "Темная",
   },
+  roundedCorners: {
+    label: "Скругленные углы",
+    hint: "Отключите, чтобы во всем приложении были прямые углы",
+  },
+  font: {
+    label: "Шрифт",
+    manrope: "Manrope",
+    system: "Системный",
+    hint: "Выберите шрифт интерфейса",
+  },
   language: {
     label: "Язык",
     english: "English",
@@ -20,6 +30,7 @@ export default {
     spanish: "Español",
     chinese: "中文",
     portuguese: "Portuguese",
+    turkish: "Türkçe",
     hint: "Выберите язык интерфейса",
   },
   analytics: {

@@ -1,6 +1,7 @@
 export default {
   chat: "Чат",
   sessions: "Сессии",
+  discover: "Каталог",
   agents: "Профили",
   office: "Office",
   models: "Модели",
@@ -13,4 +14,6 @@ export default {
   kanban: "Kanban",
   gateway: "Gateway",
   settings: "Настройки",
+  collapseSidebar: "Свернуть боковую панель",
+  expandSidebar: "Развернуть боковую панель",
 } as const;

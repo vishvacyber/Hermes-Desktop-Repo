@@ -12,6 +12,16 @@ export default {
     light: "Light",
     dark: "Dark",
   },
+  roundedCorners: {
+    label: "Rounded corners",
+    hint: "Turn off for squared-off corners throughout the app",
+  },
+  font: {
+    label: "Font",
+    manrope: "Manrope",
+    system: "System",
+    hint: "Choose the interface font",
+  },
   language: {
     label: "Language",
     english: "English",
@@ -20,11 +30,12 @@ export default {
     spanish: "Español",
     chinese: "中文",
     portuguese: "Portuguese",
+    turkish: "Türkçe",
     hint: "Choose the interface language",
   },
   analytics: {
     label: "Send anonymous usage analytics",
-    hint: "Helps improve Hermes Desktop by sending anonymous, aggregated usage data to the project's PostHog instance. You can turn this off at any time.",
+    hint: "Helps improve Hermes One by sending anonymous, aggregated usage data to the project's PostHog instance. You can turn this off at any time.",
     disclosure: {
       uuid: "A random per-install identifier stored only on this device (no name, email, or account info).",
       platform: "Your operating system, Electron version, and Node.js version.",

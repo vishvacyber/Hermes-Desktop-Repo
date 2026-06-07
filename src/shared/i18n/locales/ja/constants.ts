@@ -22,6 +22,7 @@ export default {
   customOpenAICompatibleName: "OpenAI 互換 / ローカル",
   // Local presets
   lmstudio: "LM Studio",
+  atomicchat: "Atomic Chat",
   ollama: "Ollama",
   vllm: "vLLM",
   llamacpp: "llama.cpp",
@@ -84,6 +85,8 @@ export default {
   googleHint: "Gemini モデルへの直接アクセス",
   xaiApiKey: "xAI (Grok) API キー",
   xaiHint: "Grok モデルへの直接アクセス",
+  xiaomiApiKey: "Xiaomi MiMo API キー",
+  xiaomiHint: "MiMo モデルへの直接アクセス",
   exaApiKey: "Exa Search API キー",
   exaHint: "AI ネイティブ Web 検索",
   parallelApiKey: "Parallel API キー",
