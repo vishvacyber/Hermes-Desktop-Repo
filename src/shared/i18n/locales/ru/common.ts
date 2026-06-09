@@ -1,5 +1,5 @@
 export default {
-  appName: "Hermes Agent",
+  appName: "Hermes One",
   continue: "Продолжить",
   cancel: "Отмена",
   retry: "Повторить",
