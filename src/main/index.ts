@@ -83,6 +83,7 @@ import {
   getRemoteAuthHeader,
   resolvePendingClarify,
 } from "./hermes";
+import { setGatewayPromptParent } from "./gatewayPrompt";
 import {
   startSshTunnel,
   stopSshTunnel,
@@ -342,6 +343,9 @@ function createWindow(): void {
   mainWindow.on("ready-to-show", () => {
     mainWindow!.show();
   });
+
+  // Let mid-turn gateway sudo/secret prompts parent their modal to this window.
+  setGatewayPromptParent(() => mainWindow);
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
     console.error(
