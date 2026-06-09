@@ -28,6 +28,7 @@ const LANGUAGE_NATIVE_NAMES: Record<AppLocale, string> = {
   pl: "Polski",
   "pt-BR": "Português (BR)",
   "pt-PT": "Português (PT)",
+  ru: "Русский",
   tr: "Türkçe",
   "zh-CN": "简体中文",
   "zh-TW": "繁體中文（台灣）",
